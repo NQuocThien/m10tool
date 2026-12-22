@@ -78,7 +78,8 @@ class TestTtsUsesSpokenText(unittest.TestCase):
                     with open(out_mp3, "w", encoding="utf-8") as fo:
                         fo.write(text)
 
-            with mock.patch.object(tts, "_synthesize_batch_gemini", fake_batch), \
+            with mock.patch.object(tts, "_join_voiceover"), \
+                    mock.patch.object(tts, "_synthesize_batch_gemini", fake_batch), \
                     mock.patch.object(tts, "_create_fast_genai_client", return_value=None):
                 items = tts.generate_audio(script, os.path.join(tmp, "audio_vi"), voice="gemini:Test")
 

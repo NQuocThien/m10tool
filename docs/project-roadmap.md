@@ -1,6 +1,6 @@
 # Lộ trình dự án
 
-> Nguồn: báo cáo review `plans/visuals/review-du-an-vat-chanh-cong-nghe-video-pipeline.md` (2026-11-27). Điểm tổng hiện tại ≈ **6.8/10**.
+> Lộ trình sau Studio V4. Xem [quy trình hiện tại](../WORKFLOW.md).
 
 ## 1. Đã hoàn thành
 
@@ -14,7 +14,10 @@
 | Gỡ kênh tiếng Anh | Chỉ còn `vi` |
 | Tuân thủ | Gỡ tab xóa watermark, thêm `resources/CREDITS.md`, nhắc bật nhãn nội dung AI trong `*_dang_bai.txt` |
 | Dọn V2 | `make_shorts.py` 1508 → 692 dòng; cấu hình `lfp_vs_ncm` chuyển sang JSON |
-| Test | 5 → 25 test |
+| Biên tập V4 | 5 mẫu, hồ sơ kiểm chứng, OCR, biểu đồ và tư liệu thật |
+| Dựng và kiểm tra | `--dry-run`, `--review` và `--strict` cho cả hai khổ, ghép giọng bằng FFmpeg |
+| Đo lường | CSV Studio, lịch sử SQLite, kiểm tra tuổi video, APV, lượt xem và tỷ lệ ở lại |
+| Test | `python run_tests.py` chạy cả ba bộ kiểm thử |
 | Tài liệu | Bộ `docs/` này |
 
 ## 2. Việc tiếp theo
@@ -24,12 +27,10 @@
 | # | Việc | Công sức | Tiêu chí xong |
 |---|---|---|---|
 | 1 | Điền nguồn/license trong `resources/CREDITS.md` | 1 giờ | Không còn ô "Cần điền" |
-| 2 | Bổ sung `numpy`, `scipy` vào `requirements.txt`, pin phiên bản | 1 giờ | Cài mới trên máy sạch chạy được |
+| 2 | Khóa phiên bản thư viện sau khi kiểm tra cài đặt trên máy mới | 1 giờ | Cài mới trên máy sạch chạy được |
 | 3 | `requirements-dev.txt` (pytest, ruff), gom test về `tests/` | 0.5 ngày | 1 lệnh chạy toàn bộ test |
 | 4 | CI GitHub Actions trên Windows runner | 0.5 ngày | `ruff check` + test xanh mỗi push |
 | 5 | `logging` + file `projects/<slug>/render.log`; bỏ `except: pass` ở chỗ đọc config | 1 ngày | Lỗi render có log để xem lại |
-| 6 | Ghép `full_voiceover.mp3` bằng FFmpeg concat thay vì nối byte | 2 giờ | File ghép có header/thời lượng đúng |
-| 7 | Validate đầu vào video dài giống `--dry-run` của Short | 0.5 ngày | Báo lỗi trước khi gọi TTS |
 | 8 | Bọc `auto_flow.py` trong `main()` | 1 giờ | Import không gây side-effect |
 
 ### P1 — Kiến trúc
@@ -47,10 +48,10 @@
 |---|---|---|
 | 13 | Chuẩn hóa loudness (`loudnorm` ~ −14 LUFS) + sidechain ducking BGM | Âm thanh đều giữa các video |
 | 14 | Forced alignment phụ đề (Whisper word timestamps) | Caption khớp từng từ — khác biệt lớn với Short |
-| 15 | Upload qua YouTube Data API (tiêu đề, mô tả, thumbnail, lịch 11h30/19h30) | Bớt thao tác tay |
-| 16 | Kéo số liệu YouTube Analytics, tự đánh dấu Short đạt `2.000 views & APV > 75%` | Tự động hóa quyết định làm video dài |
+| 15 | Upload qua YouTube Data API (tiêu đề, mô tả, thumbnail, lịch 11h45/19h30) | Bớt thao tác tay |
+| 16 | Tùy chọn kết nối YouTube Analytics thay cho nhập CSV | Giảm thao tác nhập dữ liệu |
 | 17 | Render manifest (commit, voice, model thực dùng, hash media) | Debug "vì sao bản này khác bản trước" |
-| 18 | Checklist fact-check + mục "Nguồn" trong mô tả | Giữ uy tín kênh "vắt sạch thông số" |
+| 18 | Xuất danh sách nguồn đã duyệt từ `sources.md` vào mô tả | Giữ uy tín kênh "vắt sạch thông số" |
 
 ## 3. Mốc thời gian (ước lượng)
 

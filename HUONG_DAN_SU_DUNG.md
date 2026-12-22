@@ -1,15 +1,13 @@
-# HƯỚNG DẪN VẬN HÀNH NHANH — VẮT CHANH CÔNG NGHỆ (FLOW V3)
+# Hướng dẫn nhanh · Vắt Chanh V4
 
-Tài liệu quy trình đầy đủ xem tại **[WORKFLOW.md](WORKFLOW.md)**.
+Sau bước 6, mở **Biên tập V4 → Đăng YouTube** để [tải video, hẹn giờ và theo dõi bình luận](docs/youtube-publisher.md).
 
-## 1. Quy Tắc Vàng Khi Vận Hành Kênh (30 Ngày Tới)
-- **Khóa 1 tệp khán giả**: Chỉ xoay vòng trong trục **Điện – Di động – Sạc nhanh GaN – Xe điện – Wi-Fi** (không nhảy sang lọc nước/bếp núc; không đăng 2 bài liên tiếp trùng 1 món đồ).
-- **Nhịp đăng chuẩn**: **1 Short `9:16` độc lập (`24–34s`)/ngày** vào khung `11h30` hoặc `19h30`. Chủ đề nào đạt **`>2.000 views` & `APV > 75%`** sau 48h mới dựng thêm **1 Video dài `16:9`** (1–2 bài dài/tuần) và gắn nút *Video liên quan* từ Short trỏ sang.
-- **Không lộ đáp án trên Tiêu đề**: Giữ tiêu đề `<55–65 ký tự`, khơi gợi tò mò (Curiosity Gap), tuyệt đối không gắn nhãn `Tập 1/4..4/4` trên Shorts.
+1. Chạy `run_studio.bat`. Trong **Dựng Video**, tạo dự án, chọn một trong năm cấu trúc rồi thay toàn bộ câu gợi ý, tiêu đề và mô tả mẫu. Nếu đã có dự án cũ, chọn nó và vào **Biên tập V4 → Thêm tệp V4**. Không bắt buộc chuyển đổi để dựng lại.
+2. Trong **Biên tập V4**, chọn đúng khổ hình. Mở **Nguồn**, cập nhật từng câu có số liệu bằng lời nguyên văn và tài liệu kèm điều kiện áp dụng. Bấm **Kiểm nguồn** trước khi tạo hình.
+3. Nếu có cả hai kịch bản, chọn khổ cần biên tập. Hai thẻ dùng chung lựa chọn này khi mở lời, thư mục và sắp xếp tư liệu. Dùng **Gắn cảnh quay** để nhập video hoặc ảnh thật. **Tạo biểu đồ** nhận 2–4 giá trị chung đơn vị. Ghi nguồn và lưu phép đo. **Dùng lại cảnh gốc** chỉ gỡ lựa chọn thay thế. Mở **Cấu hình** để đặt giây bắt đầu và vị trí phụ đề cho từng cảnh.
+4. Với cảnh minh họa, gửi prompt qua **Bot Google Flow**, chọn thủ công định dạng trên Flow, tải media về đúng thư mục. Dùng **Sort Resource** khi tải theo thứ tự prompt. Đánh số theo cảnh gốc, kể cả khi có cảnh được thay thế.
+5. Bấm **Rà hình và lời** để mở báo cáo. Xem kỹ nhãn, thang đo, gương mặt Chanh, vùng phụ đề và danh sách tài nguyên thiếu giấy phép. Tạo lại cảnh lỗi. Có thể chọn dừng trước khi dựng nếu còn cảnh báo.
+6. Quay lại **Dựng Video**, kiểm tra **Tech Baritone · V3 (Mặc định)**, bấm **Nghe thử** rồi dựng. Studio nhớ giọng bạn chọn khi đóng ứng dụng. Nghe kỹ tên thiết bị, số liệu và câu chuyển cảnh. Xem lại ngày đăng, khai báo AI theo nội dung và quyền sử dụng trước khi xuất bản.
+7. Vào **Biên tập V4 → Nhập CSV Studio**, nhập mốc chốt số liệu thực. Lịch sử nằm ở `projects/analytics_v4.sqlite`. Nếu báo thiếu mốc hoặc thiếu APV, bổ sung vào CSV trước khi cân nhắc mở rộng.
 
-## 2. Thao Tác Trên Giao Diện Studio (`run_studio.bat`)
-1. Bấm **`+ Tạo Dự Án Mới`** -> Giữ tích chọn **`Chuẩn Shorts-First 9:16 dò đường`** -> Nhập tên dự án.
-2. Duyệt kịch bản 6–7 câu với AI (`/topic-finder` -> `/shorts-maker`), đẩy prompt `--ar 9:16` qua tab **Bot Google Flow**, tải file về `video_short_vi/` (giữ nguyên dấu nhận diện AI) rồi bấm **`🔀 Sort Resource`**.
-3. Bấm **`📱 DỰNG SHORTS 9:16`** -> Tool tự tạo giọng đọc AI (`gemini:voice_5mxlq1k9luls`), dựng video `9:16` tràn viền + phụ đề động `3–5 từ/nhịp` + ảnh bìa + file chữ đăng bài trong `shorts_vi/`.
-4. Khi Short nổ view -> Dùng `/video-maker` tạo bộ `16:9` trong `video_vi/` -> Bấm **`🎬 VIDEO DÀI 16:9`** để xuất video không vướng Intro 3s kèm `thumbnail_vi.jpg` tương phản cao.
-5. Khi đăng video: bật nhãn **nội dung bị thay đổi hoặc tổng hợp** (altered or synthetic content) trong YouTube Studio vì hình ảnh/giọng đọc do AI tạo *(đối chiếu chính sách hiện hành của YouTube)*.
+[Xem các ví dụ và quy trình CLI](WORKFLOW.md).

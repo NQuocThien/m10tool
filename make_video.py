@@ -12,7 +12,11 @@ if sys.stdout.encoding != 'utf-8':
         pass
 
 from core.config import PROJECTS_DIR, DEFAULT_VOICE
-from core.sorter import get_sorted_images
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from core.editorial import TEMPLATES, seed_editorial, read_lines
+from core.media_plan import plan_media
+from core.review import review
 from core.tts import generate_audio
 from core.tts_cache import read_cached_voice
 from core.subtitles import generate_subtitles
@@ -84,7 +88,11 @@ def cmd_list_projects():
     print("-> Dựng Short 9:16 : python .agents/skills/shorts-maker/scripts/build_shorts.py <ten_folder>")
     print("-> Dựng Video 16:9 : python make_video.py <ten_folder>\n")
 
-def cmd_new_project(name, short_first=False):
+def cmd_new_project(name, short_first=False, template="explain"):
+    if not re.fullmatch(r"[\w-]+", name) or template not in TEMPLATES:
+        raise ValueError("Tên dự án chỉ dùng chữ, số, gạch nối hoặc gạch dưới. Kiểm tra mẫu đã chọn.")
+    title = name.replace("_", " ").strip()
+    label, beats = TEMPLATES[template]
     proj_dir = os.path.join(PROJECTS_DIR, name)
     if os.path.exists(proj_dir):
         print(f"[ERROR] Thu muc du an da ton tai: {proj_dir}")
@@ -102,14 +110,8 @@ def cmd_new_project(name, short_first=False):
         shorts_cfg_path = os.path.join(proj_dir, "shorts_config_vi.json")
 
         with open(script_short_vi, "w", encoding="utf-8") as f:
-            f.write(
-                "01. Củ sạc 65W giá 150K vẫn báo sạc siêu nhanh — nhưng âm thầm nướng phồng pin mỗi đêm.\n"
-                "02. Thủ phạm là con chip điều áp nhiệt PPS bị cắt bỏ trong vỏ nhựa rẻ.\n"
-                "03. Sạc GaN thật hạ dòng êm theo nhiệt, còn sạc nhái đẩy pin vọt quá 45°C.\n"
-                "04. Vượt mốc 45°C liên tục làm màng hóa học trong pin rách vĩnh viễn.\n"
-                "05. Cầm thử trên tay: sạc 65W chuẩn luôn nặng đầm trên 90 gram nhờ tản nhiệt đặc.\n"
-                "06. Đăng ký Vắt Chanh để không mất tiền oan — và kiểm tra ngay củ sạc của bạn vì...\n"
-            )
+            for index, beat in enumerate(beats, 1):
+                f.write(f"{index:02d}. {beat}\n")
         with open(prompts_vid, "w", encoding="utf-8") as f:
             f.write(
                 "# BỘ PROMPT [VIDEO] DỌC 9:16 (SHORTS-FIRST, 2-3 CẢNH CHUYỂN ĐỘNG --ar 9:16)\n"
@@ -127,38 +129,31 @@ def cmd_new_project(name, short_first=False):
         sample_cfg = [{
             "id": f"short_01_{name}",
             "main_topic": name.replace("_", " ").upper(),
-            "badge": "BÓC MẼ PHẦN CỨNG",
-            "title_line1": "BẪY SẠC NHANH GIÁ RẺ!",
-            "title_line2": "Kiểm Tra Ngay Trước Khi Phồng Pin",
+            "badge": label.upper(),
+            "title_line1": title.upper(),
+            "title_line2": "[Câu hỏi mở đầu]",
             "accent_color": "#D35400",
-            "scenes": [1, 2, 3, 4, 5, 6],
+            "scenes": list(range(1, len(beats) + 1)),
             "thumb_scene": 1,
-            "thumb_big_text": "BÁO SẠC SIÊU NHANH\nNHƯNG NƯỚNG PHỒNG PIN?!",
+            "thumb_big_text": title.upper() + "\n[Cụm nhấn]",
             "thumb_sub_badge": "VẮT CHANH CÔNG NGHỆ",
             "skip_outro": True,
             "has_related_video": False,
-            "yt_titles": [
-                "Cái bẫy đằng sau củ sạc 65W giá 150K vẫn báo 'Sạc siêu nhanh'! #shorts",
-                "Cầm củ sạc lên thấy dấu hiệu này: Rút khỏi ổ điện ngay lập tức! #shorts",
-                "Vì sao điện thoại báo Sạc Siêu Nhanh nhưng pin tụt dốc sau 6 tháng? #shorts"
-            ],
-            "yt_description": (
-                "Củ sạc giá rẻ vẫn hiện thông báo Sạc Siêu Nhanh trên màn hình, nhưng bên trong đã cắt bỏ mạch điều áp nhiệt PPS!\n\n"
-                "🔔 Đăng ký Vắt Chanh Công Nghệ — Vắt sạch thông số, giữ lại cách dùng!\n\n"
-                "#VatChanhCongNghe #SacNhanh #GaN #PinDienThoai #MeoCongNghe #Shorts"
-            ),
-            "yt_pinned_comment": "Củ sạc bạn đang cắm ở đầu giường là sạc theo máy hay sạc mua ngoài, lúc sạc đầy sờ vào ấm nhẹ hay bỏng tay? 👇",
-            "thumb_desc": "Cận cảnh củ sạc rực đỏ nhiệt độ cao bên cạnh mặt cắt pin phồng và linh vật chanh đeo kính cảnh báo (--ar 9:16).",
-            "thumb_prompt": "Vertical 9:16 YouTube Shorts thumbnail, bold 2D flat vector editorial tech infographic on a warm cream background (#FAF7F2), clean rounded charcoal line art (#1C1917), glowing red-hot cheap wall charger pumping jagged terracotta orange (#D35400) voltage spikes into a swelling smartphone battery while a cute nerdy lemon mascot wearing round glasses points in alarm, clean space at top for bold text, no text, no watermark --ar 9:16"
+            "yt_titles": [title + " #shorts"],
+            "yt_description": "[Kết quả, phạm vi áp dụng và nguồn]\n#VatChanhCongNghe #Shorts",
+            "yt_pinned_comment": "Bạn đang dùng thiết bị nào và kết quả ra sao?",
+            "thumb_desc": "Cận cảnh thiết bị và Chanh, chừa khoảng trống cho chữ.",
+            "thumb_prompt": "Flat editorial illustration, warm cream, lemon mascot with round glasses, clear upper third, no text or labels --ar 9:16"
         }]
         with open(shorts_cfg_path, "w", encoding="utf-8") as f:
             json.dump(sample_cfg, f, ensure_ascii=False, indent=2)
 
+        seed_editorial(proj_dir, template)
         print(f"\n[OK] Đã khởi tạo dự án SHORTS-FIRST (9:16 độc lập, 24-34s) tại: {proj_dir}")
         print(f"1. Kịch bản Short (6-7 câu): {script_short_vi}")
         print(f"2. Prompts 9:16            : {prompts_vid} | {prompts_img}")
         print(f"3. Thư mục Media 9:16      : {video_short_vi}")
-        print(f"4. Cấu hình Short V3       : {shorts_cfg_path}")
+        print(f"4. Cấu hình Short V4       : {shorts_cfg_path}")
         print(f"5. Dựng ngay 1 lệnh        : python .agents/skills/shorts-maker/scripts/build_shorts.py {name}\n")
         return
 
@@ -173,12 +168,14 @@ def cmd_new_project(name, short_first=False):
         os.makedirs(d, exist_ok=True)
     
     with open(script_vi, "w", encoding="utf-8") as f:
-        f.write("01. Cau thoai tieng Viet canh mot o day.\n02. Cau thoai tieng Viet canh hai o day.\n")
+        for idx, beat in enumerate(beats, 1):
+            f.write(f"{idx:02d}. {beat}\n")
     with open(prompts_vi_vid, "w", encoding="utf-8") as f:
-        f.write("# BỘ PROMPT [VIDEO] KÊNH TIẾNG VIỆT (NỀN VÀNG KEM #FAF7F2) - 6-8 CẢNH HOOK/CLIMAX\n")
+        f.write("# BỘ PROMPT [VIDEO] KÊNH TIẾNG VIỆT (NỀN KEM ẤM) - 6-8 CẢNH HOOK/CLIMAX\n")
     with open(prompts_vi_img, "w", encoding="utf-8") as f:
-        f.write("# BỘ PROMPT [IMG] KÊNH TIẾNG VIỆT (NỀN VÀNG KEM #FAF7F2) - 18-20 CẢNH TĨNH\n")
+        f.write("# BỘ PROMPT [IMG] KÊNH TIẾNG VIỆT (NỀN KEM ẤM) - 18-20 CẢNH TĨNH\n")
         
+    seed_editorial(proj_dir, template)
     print(f"\n[OK] Da khoi tao du an moi tai: {proj_dir}")
     print(f"1. Kich ban : {script_vi}")
     print(f"2. Prompts  : {prompts_vi_vid} | {prompts_vi_img}")
@@ -186,7 +183,9 @@ def cmd_new_project(name, short_first=False):
     print(f"4. Render   : python make_video.py {name}\n")
 
 def get_media_dir(proj_dir, custom_media_dir=None):
-    if custom_media_dir and os.path.exists(custom_media_dir):
+    if custom_media_dir:
+        if not os.path.isdir(custom_media_dir):
+            raise ValueError(f"Thư mục media không tồn tại: {custom_media_dir}")
         return custom_media_dir
     candidates = [
         os.path.join(proj_dir, "video_vi"),
@@ -197,9 +196,12 @@ def get_media_dir(proj_dir, custom_media_dir=None):
         os.path.join(proj_dir, "imgs-clean"),
         os.path.join(proj_dir, "imgs")
     ]
+    from core.sorter import VALID_EXTENSIONS
     for c in candidates:
-        if os.path.exists(c) and len(os.listdir(c)) > 0:
+        if os.path.isdir(c) and any(p.is_file() and p.suffix.lower() in VALID_EXTENSIONS for p in Path(c).iterdir()):
             return c
+    if os.path.isdir(candidates[0]):
+        return candidates[0]
     return os.path.join(proj_dir, "imgs")
 
 def _extract_thumb_lines_from_youtube_md(proj_dir, proj_name):
@@ -208,6 +210,9 @@ def _extract_thumb_lines_from_youtube_md(proj_dir, proj_name):
     if os.path.isfile(yt_md):
         with open(yt_md, "r", encoding="utf-8", errors="ignore") as f:
             content = f.read()
+        pair = re.search(r"(?im)chữ lớn.*?[\x60*]([^\x60*\n]+)[\x60*]+\s*/\s*[\x60*]+([^\x60*\n]+)", content)
+        if pair:
+            return pair[1].strip(), pair[2].strip()
         thumb_sec = re.split(r"(?i)##\s*5\.|thiết kế\s+(?:thumbnail|ảnh bìa)", content)[-1]
         candidates = (
             re.findall(r":\s*\*\*([^*]{4,36})\*\*", thumb_sec)
@@ -232,6 +237,7 @@ def build_video_for_project(
     use_intro=False,
     thumb_top=None,
     thumb_bottom=None,
+    dry_run=False, report=False, strict=False,
 ):
     proj_dir = resolve_project_dir(proj_path)
     if not os.path.exists(proj_dir):
@@ -259,11 +265,21 @@ def build_video_for_project(
     print(f"Giong doc: {voice} | Intro 00:00: {'BAT' if use_intro else 'TAT (Chuan Retention)'}")
     print(f"========================================================")
     
-    # 1. Sort & get media files
-    print("\n[Buoc 1/4] Quet va chuan hoa thu tu media...")
-    media_paths = get_sorted_images(media_dir)
-    print(f"  -> Tim thay {len(media_paths)} file media hop le trong '{os.path.basename(media_dir)}'.")
-    
+    lines = read_lines(script_path)
+    with TemporaryDirectory(prefix="vc_long_") as workdir:
+        media_paths, scenes = plan_media(proj_dir, "long", media_dir, len(lines), workdir)
+        review(proj_dir, "long", lines, media_paths, scenes, strict=strict, visual=not dry_run,
+               report=os.path.join(proj_dir, "review_long.html") if report else None, outro=use_intro)
+        if dry_run or report:
+            return
+        return _render_planned(proj_dir, proj_name, script_path, media_paths, scenes,
+                               audio_dir, voice, force, srt_path, output_mp4,
+                               motion_25d, use_intro, thumb_top, thumb_bottom)
+
+
+def _render_planned(proj_dir, proj_name, script_path, media_paths, scenes, audio_dir,
+                    voice, force, srt_path, output_mp4, motion_25d, use_intro,
+                    thumb_top, thumb_bottom):
     # 2. TTS Generation
     print(f"\n[Buoc 2/4] Tao giong doc AI ({voice})...")
     audio_items = generate_audio(script_path, audio_dir, voice=voice, force=force)
@@ -278,6 +294,8 @@ def build_video_for_project(
     # 3. Subtitles sync
     print(f"\n[Buoc 3/4] Dong bo thoi luong & sinh file phu de SRT...")
     enriched_items = generate_subtitles(audio_items, srt_path)
+    for i, item in enumerate(enriched_items, 1):
+        item["scene"] = scenes.get(i, {})
     
     # 4. Render Video (default use_intro=False so Hook hits at 00:00)
     print(f"\n[Buoc 4/4] Dung video Full HD...")
@@ -288,6 +306,7 @@ def build_video_for_project(
         output_mp4,
         use_intro=use_intro,
         motion_25d=motion_25d,
+        landscape=os.path.isfile(os.path.join(proj_dir, "studio_v4.json")),
     )
 
     # Auto-generate high-contrast 16:9 thumbnail so long-form never uploads without a custom cover
@@ -299,6 +318,7 @@ def build_video_for_project(
             thumb_out,
             headline_top=thumb_top or auto_top,
             headline_bottom=thumb_bottom or auto_bot,
+            start=scenes.get(1, {}).get("start", 0),
         )
         print(f"[THUMBNAIL 16:9 OK] {thumb_out}")
     
@@ -308,14 +328,20 @@ def build_video_for_project(
     print(f"========================================================\n")
 
 def main():
-    parser = argparse.ArgumentParser(description="Multi-Video Generator Engine (V3 Retention-First)")
+    parser = argparse.ArgumentParser(description="Multi-Video Generator Engine (V4 Retention-First)")
     parser.add_argument("project", nargs="?", help="Ten folder du an trong projects/ hoac duong dan thu muc")
     parser.add_argument("--lang", choices=["vi"], default="vi", help="Chi con kenh tieng Viet (giu de tuong thich lenh cu)")
     parser.add_argument("--new", metavar="NAME", help="Tao nhanh 1 folder du an moi")
     parser.add_argument("--new-short", metavar="NAME", help="Tao nhanh du an SHORTS-FIRST 9:16 doc lap (6-7 cau, 24-34s)")
+    parser.add_argument("--template", choices=list(TEMPLATES), default="explain", help="Cấu trúc kịch bản")
+    parser.add_argument("--init-v4", metavar="NAME", help="Thêm tệp V4 còn thiếu, giữ nguyên dữ liệu cũ")
+    parser.add_argument("--check-script", choices=("short", "long"), help="Kiểm lời và nguồn trước khi tạo media")
+    parser.add_argument("--review", action="store_true", help="Xuất review_long.html và dừng trước TTS")
+    parser.add_argument("--dry-run", action="store_true", help="Kiểm tra cấu hình, không dựng video")
+    parser.add_argument("--strict", action="store_true", help="Dừng trước khi dựng nếu còn cảnh báo")
     parser.add_argument("--short-first", action="store_true", help="Ket hop voi --new de tao du an SHORTS-FIRST 9:16")
     parser.add_argument("--list", action="store_true", help="Liet ke toan bo cac du an video hien co")
-    parser.add_argument("--voice", default=None, help="Giong doc TTS (mac dinh: gemini:voice_5mxlq1k9luls)")
+    parser.add_argument("--voice", default=None, help="Giong doc TTS (mac dinh: theo core/config.py)")
     parser.add_argument("--media-dir", default=None, help="Duong dan thu muc media tuy chon")
     parser.add_argument("--force", action="store_true", help="Ep tao lai audio va thumbnail ngay ca khi da cache")
     parser.add_argument("--with-intro", action="store_true", help="Ghep intro 3s vao dau video (mac dinh TAT de giu Retention 00:00)")
@@ -330,14 +356,36 @@ def main():
         cmd_list_projects()
         return
         
+    if args.init_v4:
+        seed_editorial(resolve_project_dir(args.init_v4), args.template)
+        print(f"[V4] {args.init_v4} · sources.md, studio_v4.json, footage/, evidence/")
+        return
+
     if args.new_short:
-        cmd_new_project(args.new_short, short_first=True)
+        cmd_new_project(args.new_short, short_first=True, template=args.template)
         return
 
     if args.new:
-        cmd_new_project(args.new, short_first=args.short_first)
+        cmd_new_project(args.new, short_first=args.short_first, template=args.template)
         return
         
+    if args.project and args.check_script:
+        from core.editorial import script_issues
+        from core.media_plan import scene_settings
+        p = Path(resolve_project_dir(args.project))
+        name = p/"script_short_vi.txt" if args.check_script == "short" else Path(get_script_path(str(p)))
+        lines = read_lines(name)
+        if not lines:
+            parser.error("Kịch bản trống")
+        settings = scene_settings(p, args.check_script, len(lines))
+        issues = script_issues(p, args.check_script, lines, settings)
+        print(f"[V4] {len(lines)} câu · {len(issues)} mục cần kiểm tra")
+        for issue in issues:
+            print(f"  ! {issue}")
+        if args.strict and issues:
+            raise SystemExit(1)
+        return
+
     if args.project:
         build_video_for_project(
             proj_path=args.project,
@@ -348,11 +396,12 @@ def main():
             use_intro=args.with_intro,
             thumb_top=args.thumb_top,
             thumb_bottom=args.thumb_bottom,
+            dry_run=args.dry_run, report=args.review, strict=args.strict,
         )
         return
         
     cmd_list_projects()
-    print("Cach dung (Flow V3 Shorts-First):")
+    print("Cach dung (Flow V4 Shorts-First):")
     print("  python make_video.py --new-short <ten_moi>     # Buoc 1: Tao du an Short 9:16 do duong (24-34s)")
     print("  python make_video.py <ten_folder>              # Buoc 2: Render Video dai 16:9 (khi Short no view)\n")
 

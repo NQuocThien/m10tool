@@ -1,6 +1,6 @@
 # Tham chiếu cấu hình, định dạng file & CLI
 
-## 1. `core/config.py`
+## 1. `core/config.py` và `core/standards.py`
 
 | Hằng số | Giá trị mặc định | Ý nghĩa |
 |---|---|---|
@@ -11,16 +11,18 @@
 | `DEFAULT_MAX_ZOOM` | `1.10` | Biên độ Ken Burns (thực tế tối thiểu 1.08) |
 | `DEFAULT_BGM_VOLUME` | `0.08` | Âm lượng BGM video dài |
 | `SCENE_TAIL_PAD_SEC` | `0.18` | Đệm cuối cảnh |
-| `SHORT_MAX_DURATION_SEC` | `38.0` | Trần thời lượng Short dùng trong audit |
+| `SHORT_MAX_DURATION_SEC` | `38` | Mốc cảnh báo, mục tiêu 24–34 giây |
+| `SHORT_VOICE_SPEED` / `SHORT_TAIL_SEC` | `1.04` / `0.35` | Tốc độ và đệm âm thanh Short |
+| `SHORT_CAPTION_Y` | `1205` | Tọa độ lớp phụ đề, có thể đổi theo cảnh |
 | `SHORT_IDEAL_MAX_SCENES` | `7` | Số cảnh tối đa khuyến nghị |
 | `SHORT_HOOK_BANNER_SEC` | `3.2` | Thời gian hiện Hook banner |
-| `SHORT_WORDS_PER_CAPTION` | `4` | Số từ mục tiêu mỗi caption động |
+| `SHORT_WORDS_PER_CAPTION` | `5` | Số từ mục tiêu mỗi caption động |
 | `HIGHLIGHT_UNITS`, `HIGHLIGHT_KEYWORDS` | tập từ | Từ được tô màu nhấn trong caption Short |
 | `GEMINI_TTS_MODEL` | `gemini-3.8-flash-tts` | Model TTS chính |
 | `GEMINI_TTS_FALLBACK_MODELS` | 5 model | Thứ tự thử khi lỗi/hết quota |
 | `GEMINI_STYLE_VI` | mô tả giọng | Style dẫn chuyện (chỉ model 3.8 hỗ trợ) |
-| `DEFAULT_VOICE` | `gemini:voice_5mxlq1k9luls` | Giọng mặc định của kênh |
-| `VOICES_VI` | 8 giọng | Danh sách hiển thị trong Studio |
+| `DEFAULT_VOICE` | `gemini:voice_5mxlq1k9luls` | Tech Baritone V3, nam miền Bắc trầm. Các giọng Gemini khác giữ phong cách trước đây. |
+| `VOICES_VI` | 9 giọng | Danh sách hiển thị trong Studio |
 | `DEFAULT_SUB_STYLE` | Segoe UI 16, viền đen | Style ASS khi burn phụ đề video dài |
 | `OUTRO_SCRIPT_VI` | slogan + CTA | Câu outro |
 
@@ -49,7 +51,7 @@
 | `prompts_short_vi_img.txt` | 1 | Agent | Prompt `[IMG]` dọc `--ar 9:16` |
 | `video_short_vi/` | 1 | Người dùng | Media 9:16 đánh số `01_..06_` |
 | `audio_short_vi/` | 1 | `build_shorts.py` | `NN_voice.mp3`, `full_voiceover.mp3`, `tts_manifest.json` |
-| `shorts_config_vi.json` | 1 | Agent | Cấu hình Short (xem §4) |
+| `shorts_config_vi.json` | 1 | Agent | Cấu hình Short (xem `4) |
 | `shorts_vi/` | 1 | `build_shorts.py` | `<id>.mp4`, `<id>_thumb.jpg`, `<id>_script.txt`, `<id>_dang_bai.txt`, `TONG_HOP_DANG_SHORTS.md` |
 | `script_vi.txt` | 2 | Agent | 24–28 câu |
 | `prompts_vi_video.txt`, `prompts_vi_img.txt` | 2 | Agent | Prompt `--ar 16:9` |
@@ -142,15 +144,19 @@ Mỗi dòng 1 cụm từ không được cắt đôi khi chia caption; dòng b�
 
 ### `app_settings.json`
 
-Trạng thái Studio: `last_project`, `last_voice_idx`, `last_prompt_file`, `bot_wait_min`, `bot_wait_max`… Tự sinh, có thể xóa an toàn.
+Studio lưu dự án, giọng theo mã `last_voice_vi_id`, tệp prompt và khoảng chờ. Khi chưa có mã hợp lệ, Studio chọn Tech Baritone V3. Chỉ số giọng cũ không còn được dùng.
 
 ## 6. CLI
+
+Xem [quy trình V4](../WORKFLOW.md) để cấu hình `studio_v4.json`, `sources.md`, `footage/`, `evidence/` và cách nhập CSV. Cả hai lệnh dựng hỗ trợ `--dry-run`, `--review` và `--strict`. Báo cáo `review_short.html` và `review_long.html` nằm ở gốc dự án tương ứng.
 
 ### `make_video.py`
 
 ```bash
+python make_video.py --init-v4 <slug>              # Bổ sung tệp cho dự án hiện có
+python make_video.py <slug> --check-script short   # Rà nguồn trước khi tạo hình, dùng long cho bản ngang
 python make_video.py --list                         # Liệt kê dự án
-python make_video.py --new-short <slug>             # Tạo dự án Short-first 9:16
+python make_video.py --new-short <slug> --template guide  # Tạo dự án Short-first 9:16
 python make_video.py --new <slug> [--short-first]   # Tạo dự án video dài
 python make_video.py <slug> [tùy chọn]              # Render video dài 16:9
 ```

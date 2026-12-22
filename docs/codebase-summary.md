@@ -1,18 +1,26 @@
 # Tóm tắt mã nguồn (Codebase Summary)
 
-> Python 3.12 · ~4.300 dòng code sản phẩm (không tính `archive/`) · 25 unit test
+> Studio V4 · Python 3.12 · `python run_tests.py` chạy kiểm thử ứng dụng, dựng FFmpeg và hai skill.
 
 ## 1. Cây thư mục
 
 ```text
 Video/
-├── app.py                  # Studio Tkinter (1150 dòng) — GUI gom mọi thao tác
-├── make_video.py           # CLI: tạo dự án, liệt kê, render video dài 16:9 (360 dòng)
-├── make_shorts.py          # Thư viện đồ họa + render cảnh Short 9:16 (692 dòng)
-├── auto_flow.py            # Bot Playwright đẩy prompt lên Google Flow (341 dòng)
+├── app.py                  # Studio Tkinter — GUI gom mọi thao tác
+├── make_video.py           # CLI: tạo dự án, liệt kê, render video dài 16:9
+├── make_shorts.py          # Thư viện đồ họa + render cảnh Short 9:16
+├── auto_flow.py            # Bot Playwright đẩy prompt lên Google Flow
 ├── run_studio.bat          # Mở Studio với console UTF-8
 ├── requirements.txt
 ├── core/                   # Thư viện lõi dùng chung
+│   ├── studio_v4.py        # Điều khiển biên tập, rà soát và nhập CSV
+│   ├── editorial.py        # Kịch bản, hồ sơ nguồn và đối chiếu tài nguyên
+│   ├── review.py           # Lấy mẫu hình, OCR và báo cáo HTML
+│   ├── media_plan.py       # Ghép cảnh, biểu đồ, clip và ảnh thật
+│   ├── analytics.py        # Đọc số liệu Studio, so sánh mốc chốt bằng SQLite
+│   ├── speech_timing.py    # Mốc từ Edge và ước lượng bằng tín hiệu âm thanh
+│   ├── duration.py         # Đọc thời lượng trong MP4, dự phòng FFmpeg
+│   ├── standards.py        # Ngưỡng biên tập và cấu hình Short dùng chung
 │   ├── config.py           # Hằng số: đường dẫn, FPS, voice, model TTS, style phụ đề
 │   ├── tts.py              # Gemini TTS (batch + fallback) / Edge TTS
 │   ├── tts_cache.py        # Cache audio theo hash nội dung câu
@@ -25,7 +33,7 @@ Video/
 │   ├── rules/prompt_rules.md
 │   └── skills/
 │       ├── topic-finder/   # Đề xuất chủ đề
-│       ├── shorts-maker/   # Skill Short + scripts/build_shorts.py (pipeline V3) + test
+│       ├── shorts-maker/   # Skill Short + scripts/build_shorts.py (pipeline V4) + test
 │       └── video-maker/    # Skill video dài
 ├── resources/              # BGM, SFX, intro, logo, brand, từ điển phát âm/từ ghép
 ├── tests/                  # test_tts_cache.py, test_vi_text.py
@@ -57,7 +65,7 @@ Video/
 | `load_and_validate_configs` | Kiểm tra `REQUIRED_FIELDS`, số cảnh nằm trong `1..total_scenes` |
 | `audit_shorts_retention_risks` | 7 kiểm tra: trùng cảnh mở đầu, mở bằng ảnh tĩnh, 100% ảnh tĩnh, câu mở yếu/không có số, quá dài, nhãn tập, tiêu đề dài/lộ đáp án |
 | `format_overlay_badge` | Ghép `main_topic • badge`, tự gỡ `TẬP X/N` |
-| `_prepare_punchy_short_audio` | FFmpeg: cắt lặng 2 đầu (-42dB), `atempo=1.18`, EQ +2.5dB @3kHz, pad 0.06s, trộn SFX (whoosh cảnh 1, pop cảnh sau) |
+| `_prepare_punchy_short_audio` | FFmpeg: cắt lặng 2 đầu (-55dB), `atempo=1.04`, EQ +2dB @3kHz, pad 0.35s, trộn SFX (whoosh cảnh 1, pop cảnh sau) |
 | `render_short_outro_cta_clip` | Thẻ CTA ~1.8s (chỉ khi `--with-outro`) |
 | `build_shorts` | Pipeline render cho từng Short trong config |
 | `generate_metadata_and_thumbnails` | `<id>_thumb.jpg`, `<id>_dang_bai.txt`, `TONG_HOP_DANG_SHORTS.md` |
@@ -79,7 +87,7 @@ Script chạy cấp module (chưa có `main()`). Tham số vị trí: `prompt_fi
 
 ### `app.py`
 
-Class `VatChanhStudioApp`; xem [system-architecture.md §7](system-architecture.md#7-studio-apppy). Các nhóm phương thức:
+Class `VatChanhStudioApp`; xem [system-architecture.md `7](system-architecture.md#7-studio-apppy). Các nhóm phương thức:
 
 - Dự án: `refresh_projects`, `on_project_selected`, `prompt_new_project`, `sort_project_resources`.
 - Âm thanh: `preview_voice_thread`, `preview_bgm_thread`, `preview_mix_thread`, `change_bgm_file`.
@@ -126,8 +134,8 @@ Hằng số toàn cục — xem [configuration-reference.md](configuration-refer
 |---|---|
 | `get_audio_duration` | Đọc thời lượng qua FFmpeg |
 | `split_subtitle_chunks(text, max_words=9)` | Chia câu cho SRT video dài |
-| `split_short_caption_chunks(text, max_words=4)` | Chia caption Short 3–5 từ |
-| `compute_caption_cue_timings(text, duration)` | Phân bổ thời gian theo số ký tự + thưởng 3.5 cho dấu câu |
+| `split_short_caption_chunks(text, max_words=5)` | Chia caption Short 3–5 từ |
+| `compute_caption_cue_timings(text, duration)` | Tạo mốc dự phòng trước khi căn theo âm thanh với `speech_timing.align` |
 | `generate_subtitles(audio_items, srt_path)` | Ghi SRT, trả về item kèm `start`, `end`, `duration` |
 
 ### `renderer.py`
@@ -135,7 +143,7 @@ Hằng số toàn cục — xem [configuration-reference.md](configuration-refer
 | Hàm | Mô tả |
 |---|---|
 | `get_bgm_path` / `get_intro_path` | `resources/bgm_vi.mp3` → `resources/bgm.mp3`; `resources/intro_vi.mp4` → `intro.mp4` |
-| `detect_target_resolution` | Theo media đầu tiên: dọc 1080x1920, ngang 1920x1080 (+ style phụ đề tương ứng) |
+| `detect_target_resolution` | Chỉ với dự án cũ, theo media đầu tiên, dọc 1080x1920, ngang 1920x1080 (+ style phụ đề tương ứng) |
 | `prepare_intro_clip` | Chuẩn hóa intro về cùng độ phân giải/FPS/audio để concat |
 | `_render_single_scene` | Render 1 cảnh (video / Ken Burns / 2.5D) |
 | `render_project` | Pipeline render đầy đủ, dọn `temp_render/` trong `finally` |
@@ -171,6 +179,9 @@ Hằng số toàn cục — xem [configuration-reference.md](configuration-refer
 
 | File | Phạm vi |
 |---|---|
+| `tests/test_v4.py` | Nguồn, biểu đồ, tài nguyên, OCR, độ dài, phụ đề và CSV |
+| `tests/test_v4_render.py` | Dựng thật dọc và ngang, giải mã, ghép âm và lỗi dịch vụ |
+| `.agents/skills/youtube-strategist/scripts/test_audit_channel.py` | Kiểm tra kho và dữ liệu Studio |
 | `tests/test_tts_cache.py` | Cache theo hash: sửa/chèn câu, đổi voice, manifest hỏng, legacy |
 | `tests/test_vi_text.py` | Gom từ ghép, chuẩn hóa phát âm, chia caption |
 | `.agents/skills/shorts-maker/scripts/test_build_shorts.py` | Resolve đường dẫn, validate config, audit |
@@ -178,6 +189,5 @@ Hằng số toàn cục — xem [configuration-reference.md](configuration-refer
 Chạy:
 
 ```bash
-python -m unittest discover -s tests
-python -m unittest discover -s .agents/skills/shorts-maker/scripts -p "test_*.py"
+python run_tests.py
 ```

@@ -49,7 +49,8 @@ if not os.path.exists(PROMPT_FILE):
     sys.exit(1)
 
 with open(PROMPT_FILE, "r", encoding="utf-8") as f:
-    prompts = [line.strip() for line in f if line.strip() and not line.strip().startswith("#")]
+    from core.editorial import sanitize_prompt
+    prompts = [sanitize_prompt(line.strip()) for line in f if line.strip() and not line.strip().startswith("#")]
 
 if not prompts:
     log_msg("LỖI", f"File prompt '{PROMPT_FILE}' rỗng hoặc toàn dòng ghi chú (#)!")

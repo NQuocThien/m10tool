@@ -24,11 +24,11 @@ DEFAULT_FPS = 25
 DEFAULT_RESOLUTION = (1920, 1080)
 DEFAULT_MAX_ZOOM = 1.10  # Dynamic 10% Ken Burns motion for static 2D scenes
 
-# Shorts V3 Retention Settings
-SHORT_MAX_DURATION_SEC = 38.0
-SHORT_IDEAL_MAX_SCENES = 7
-SHORT_HOOK_BANNER_SEC = 3.2
-SHORT_WORDS_PER_CAPTION = 4
+# Shared with the standalone channel auditor.
+from .standards import (
+    SHORT_MAX_DURATION_SEC, SHORT_IDEAL_MAX_SCENES, SHORT_HOOK_BANNER_SEC,
+    SHORT_WORDS_PER_CAPTION, SHORT_VOICE_SPEED, SHORT_TAIL_SEC, SHORT_CAPTION_Y,
+)
 
 HIGHLIGHT_UNITS = {
     "triệu", "tỷ", "ngàn", "nghìn", "trăm", "năm", "tháng", "tuần", "ngày",
@@ -59,11 +59,17 @@ GEMINI_STYLE_VI = (
     "Authoritative, crisp Northern Vietnamese male tech documentary narrator. "
     "Rich medium-low voice, deliberate punchy emphasis on key words, studio mic presence."
 )
+GEMINI_BRISK_STYLE_VI = (
+    "Engaging, conversational Northern Vietnamese male tech explainer in his late 20s to early 30s. "
+    "Smooth resonant medium-low voice, brisk natural pace with punchy emphasis on key words "
+    "and strategic pauses after hooks and questions, studio mic clarity."
+)
 
 DEFAULT_VOICE = "gemini:voice_5mxlq1k9luls"
 
 VOICES_VI = [
-    ("Gemini 3.8 - Tech Baritone (Chuẩn Vắt Chanh Công Nghệ)", "gemini:voice_5mxlq1k9luls"),
+    ("Tech Baritone · V3 (Mặc định) · Gemini 3.8", DEFAULT_VOICE),
+    ("Gemini 3.8 - Tech Brisk North", "gemini:voice_zy1ot17q8sye"),
     ("Gemini 3.8 - Tech Fast (Trẻ trung, dứt khoát)", "gemini:voice_g38ftts_3c699d99b1a345a4a2db994baed44e86"),
     ("Gemini 3.8 - Training 6 (Bản địa VI, nhanh rõ)", "gemini:vi-vn-training-6"),
     ("Gemini 3.8 - Advisor 2 (Bản địa VI, podcast)", "gemini:vi-vn-advisor-2"),

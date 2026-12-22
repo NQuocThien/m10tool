@@ -1,20 +1,15 @@
-import os
 import re
-import subprocess
-from .config import FFMPEG_PATH, SHORT_WORDS_PER_CAPTION
+from .config import SHORT_WORDS_PER_CAPTION
+from .duration import media_seconds
+from .speech_timing import align
 from .vi_text import group_caption_atoms, is_phrase_start
 
 
 def get_audio_duration(audio_path):
-    """Probes exact audio duration in seconds using ffmpeg."""
-    cmd = [FFMPEG_PATH, "-i", audio_path]
-    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="ignore")
-    for line in res.stderr.splitlines():
-        if "Duration:" in line:
-            t_str = line.split("Duration:")[1].split(",")[0].strip()
-            h, m, s = t_str.split(":")
-            return float(h) * 3600 + float(m) * 60 + float(s)
-    return 5.0
+    duration = media_seconds(audio_path)
+    if not duration:
+        raise ValueError(f"Không đo được thời lượng âm thanh {audio_path}")
+    return duration
 
 
 def fmt_srt_time(seconds):
@@ -168,7 +163,7 @@ def compute_caption_cue_timings(text, duration, max_words=SHORT_WORDS_PER_CAPTIO
     return cues
 
 
-def generate_subtitles(audio_items, srt_path):
+def generate_subtitles(audio_items, srt_path, short=False):
     """
     Takes audio items [{'index': 1, 'text': '...', 'audio_path': '...'}]
     Computes exact scene timestamps AND writes dynamic multi-chunk SRT entries.
@@ -184,25 +179,22 @@ def generate_subtitles(audio_items, srt_path):
             start_t = current_time
             end_t = current_time + dur
 
-            chunks = split_subtitle_chunks(item["text"])
-            total_chars = max(1, sum(len(c) for c in chunks))
-            chunk_cursor = start_t
-
-            for i, chunk in enumerate(chunks):
-                if i == len(chunks) - 1:
-                    chunk_end = end_t
-                else:
-                    ratio = len(chunk) / total_chars
-                    chunk_end = min(end_t, chunk_cursor + dur * ratio)
-
+            if short:
+                cues = compute_caption_cue_timings(item["text"], dur)
+            else:
+                chunks = split_subtitle_chunks(item["text"])
+                cues = [{"text": ch, "start": dur*i/len(chunks), "end": dur*(i+1)/len(chunks)}
+                        for i, ch in enumerate(chunks)]
+            cues = align(cues, item["audio_path"], dur, item.get("original_audio"), item.get("speed", 1))
+            for cue in cues:
                 f.write(f"{srt_counter}\n")
-                f.write(f"{fmt_srt_time(chunk_cursor)} --> {fmt_srt_time(chunk_end)}\n")
-                f.write(f"{chunk}\n\n")
+                f.write(f"{fmt_srt_time(start_t+cue['start'])} --> {fmt_srt_time(start_t+cue['end'])}\n")
+                f.write(f"{cue['text']}\n\n")
                 srt_counter += 1
-                chunk_cursor = chunk_end
 
             enriched.append({
                 **item,
+                "cues": cues,
                 "duration": dur,
                 "start": start_t,
                 "end": end_t,

@@ -3,7 +3,11 @@
 Ghi nguồn cho từng file trong `resources/` để có bằng chứng khi YouTube báo Content ID hoặc khi cần kiểm tra lại.
 Mỗi khi thêm/đổi nhạc, âm thanh, intro, logo: cập nhật bảng này.
 
-> ⚠️ Các ô "Cần điền" do chủ kênh bổ sung — không đoán nguồn.
+> Các ô “Cần điền” đang chờ xác minh. Điền URL hoặc đường dẫn tới hồ sơ gốc, điều khoản và ngày theo dạng YYYY-MM-DD.
+
+V4 lưu mã SHA-256 của 10 tệp hiện có trong [assets.sha256](assets.sha256). Mã này chỉ giúp phát hiện việc thay tệp. Hai bản `bgm.mp3` và `bgm_vi.mp3` hiện có nội dung giống nhau. Cần đối chiếu giấy phép cho đúng bản ghi.
+
+Nếu nhận cảnh báo ASSET, mở tệp để đối chiếu và cập nhật hồ sơ sau khi xác minh. Trong PowerShell, chạy `Get-FileHash -Algorithm SHA256 .\resources\bgm_vi.mp3` với tên tệp tương ứng. Cập nhật đúng dòng trong `assets.sha256`, giữ hai dấu cách giữa mã và tên tệp.
 
 | File | Loại | Nguồn / công cụ tạo | Điều kiện sử dụng (license) | Ngày thêm | Ghi chú |
 |---|---|---|---|---|---|

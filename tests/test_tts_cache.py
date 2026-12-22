@@ -44,7 +44,8 @@ class TestTtsCache(unittest.TestCase):
 
     def _run(self, voice=VOICE, force=False, fail_on_idx=None):
         fake = FakeSynth(fail_on_idx)
-        with mock.patch.object(tts, "_synthesize_batch_gemini", fake), \
+        with mock.patch.object(tts, "_join_voiceover"), \
+                mock.patch.object(tts, "_synthesize_batch_gemini", fake), \
                 mock.patch.object(tts, "_create_fast_genai_client", return_value=None):
             tts.generate_audio(self.script, self.audio_dir, voice=voice, force=force)
         return fake.calls
@@ -105,6 +106,8 @@ class TestTtsCache(unittest.TestCase):
         # Line 1 regenerated and recorded; stale line 2 removed so it can't be rendered by mistake
         self.assertEqual(self._audio_text(1), "A2")
         self.assertFalse(os.path.exists(os.path.join(self.audio_dir, "02_voice.mp3")))
+        with open(os.path.join(self.audio_dir, "02_voice.previous.mp3"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "B")
         self.assertEqual(self._run(), [2])
 
     def test_corrupt_manifest_regenerates_instead_of_crashing(self):

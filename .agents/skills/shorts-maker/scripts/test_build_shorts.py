@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "..", "..", ".."))
@@ -15,13 +16,23 @@ import make_shorts as ms
 from core.subtitles import compute_caption_cue_timings, split_short_caption_chunks
 
 
-class TestBuildShortsV3(unittest.TestCase):
-    def test_resolve_claimed_vs_real_range_paths(self):
-        paths = bs.resolve_project_paths("claimed_vs_real_range")
-        self.assertTrue(os.path.isfile(paths["script_path"]))
-        self.assertTrue(paths["script_path"].endswith("_vi.txt"))
-        self.assertTrue(os.path.isdir(paths["media_dir"]))
-        self.assertFalse(paths["is_short_first"])
+class TestBuildShortsV4(unittest.TestCase):
+    def test_resolve_long_and_dual_project_paths(self):
+        with tempfile.TemporaryDirectory() as root:
+            p = Path(root)
+            (p/"script_vi.txt").write_text("Long", encoding="utf-8")
+            (p/"video_vi").mkdir()
+            (p/"video_vi/01_clip.mp4").touch()
+            paths = bs.resolve_project_paths(root)
+            self.assertEqual(Path(paths["script_path"]), p/"script_vi.txt")
+            self.assertEqual(Path(paths["media_dir"]), p/"video_vi")
+            self.assertFalse(paths["is_short_first"])
+            (p/"video_short_vi").mkdir()
+            (p/"script_short_vi.txt").write_text("Short", encoding="utf-8")
+            (p/"studio_v4.json").write_text('{"version":4}', encoding="utf-8")
+            paths = bs.resolve_project_paths(root)
+            self.assertTrue(paths["is_short_first"])
+            self.assertEqual(Path(paths["media_dir"]), p/"video_short_vi")
 
     def test_split_short_caption_chunks_and_cue_timings(self):
         line = "Máy lọc RO 10 lõi đắt hơn máy 5 lõi tới 3 triệu đồng — nhưng độ sạch giống hệt 99.9%!"

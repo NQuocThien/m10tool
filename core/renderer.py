@@ -69,18 +69,25 @@ def _render_single_scene(idx, media_path, item, target_w, target_h, fps, max_zoo
     clip_path = os.path.join(temp_dir, f"clip_{idx:02d}.mp4")
     is_vid = os.path.splitext(media_path)[1].lower() in video_exts
 
+    scene = item.get("scene", {})
     if is_vid:
-        vf = (
-            f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},"
-            f"fps={fps},format=yuv420p"
-        )
+        if scene.get("type") == "real":
+            # Never replay a measurement or cut off the edges of a phone recording.
+            loop_args = []
+            vf = (f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
+                  f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
+                  f"tpad=stop_mode=clone:stop_duration={dur:.3f},fps={fps},format=yuv420p")
+        else:
+            loop_args = ["-stream_loop", "-1"]
+            vf = (f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+                  f"crop={target_w}:{target_h},fps={fps},format=yuv420p")
         cmd = [
             FFMPEG_PATH, "-y",
-            "-stream_loop", "-1",
+            *loop_args, "-ss", str(scene.get("start", 0)),
             "-t", f"{dur:.3f}",
             "-i", media_path,
             "-i", audio_path,
-            "-vf", vf,
+            "-t", f"{dur:.3f}", "-vf", vf,
             "-map", "0:v:0",
             "-map", "1:a:0",
             "-c:v", "libx264", "-preset", "ultrafast", "-crf", "19",
@@ -88,6 +95,13 @@ def _render_single_scene(idx, media_path, item, target_w, target_h, fps, max_zoo
             "-shortest",
             clip_path
         ]
+    elif scene.get("type") in {"chart", "real"}:
+        cmd = [FFMPEG_PATH, "-y", "-loop", "1", "-framerate", str(fps), "-i", media_path,
+               "-i", audio_path, "-t", str(dur), "-vf",
+               f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
+               f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+               "-c:v", "libx264", "-preset", "ultrafast", "-crf", "19",
+               "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", clip_path]
     else:
         total_frames = max(1, int(dur * fps))
         fg_path, bg_path = (None, None)
@@ -172,6 +186,7 @@ def render_long_thumbnail(
     headline_top,
     headline_bottom,
     badge_text=None,
+    start=0,
 ):
     """
     Generates a high-CTR 1920x1080 YouTube Long-form thumbnail with:
@@ -189,7 +204,7 @@ def render_long_thumbnail(
     try:
         if ext in {".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv"}:
             temp_frame = output_jpg + "._hero_tmp.jpg"
-            for ss_t in ("00:00:01.20", "00:00:00.10"):
+            for ss_t in (str(start+1.2), str(start)):
                 subprocess.run(
                     [FFMPEG_PATH, "-y", "-ss", ss_t, "-i", hero_media_path, "-frames:v", "1", "-update", "1", temp_frame],
                     capture_output=True,
@@ -298,7 +313,7 @@ def render_long_thumbnail(
                 pass
 
 
-def render_project(image_paths, enriched_items, srt_path, output_mp4, temp_dir=None, use_intro=False, intro_path=None, motion_25d=False):
+def render_project(image_paths, enriched_items, srt_path, output_mp4, temp_dir=None, use_intro=False, intro_path=None, motion_25d=False, landscape=False):
     if len(image_paths) != len(enriched_items):
         raise ValueError(
             f"Count mismatch: {len(image_paths)} media files vs {len(enriched_items)} audio/script lines. "
@@ -313,9 +328,12 @@ def render_project(image_paths, enriched_items, srt_path, output_mp4, temp_dir=N
         fps = DEFAULT_FPS
         max_zoom = DEFAULT_MAX_ZOOM
 
-        (target_w, target_h), sub_style = detect_target_resolution(image_paths[0])
+        if landscape:
+            (target_w, target_h), sub_style = (1920, 1080), DEFAULT_SUB_STYLE
+        else:
+            (target_w, target_h), sub_style = detect_target_resolution(image_paths[0])
         orientation = "16:9 Landscape" if target_w >= target_h else "9:16 Portrait"
-        print(f"-> Auto-detected resolution: {target_w}x{target_h} ({orientation})", flush=True)
+        print(f"-> Output resolution: {target_w}x{target_h} ({orientation})", flush=True)
 
         # 1. Check & prepare Intro if enabled
         intro_clip = None
@@ -336,7 +354,7 @@ def render_project(image_paths, enriched_items, srt_path, output_mp4, temp_dir=N
         # Pre-compute 2.5D layers sequentially before FFmpeg worker pool to prevent ONNX + FFmpeg CPU contention
         precomputed_25d_map = {}
         if motion_25d and cache_25d_dir:
-            static_indices = [i for i, p in enumerate(image_paths) if os.path.splitext(p)[1].lower() not in video_exts]
+            static_indices = [i for i, p in enumerate(image_paths) if os.path.splitext(p)[1].lower() not in video_exts and enriched_items[i].get("scene", {}).get("type") not in ("chart", "real")]
             if static_indices:
                 print(f"-> Chuẩn bị lớp 2.5D Parallax cho {len(static_indices)} ảnh tĩnh...", flush=True)
                 for count_i, i in enumerate(static_indices, 1):

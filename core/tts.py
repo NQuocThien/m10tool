@@ -1,16 +1,18 @@
 import io
 import os
-import re
 import time
 import wave
 import base64
 import asyncio
 import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import numpy as np
 import edge_tts
 from google import genai
 from google.genai import types
 from . import tts_cache
+from .editorial import read_lines
 from .vi_text import normalize_for_tts
 from .config import (
     DEFAULT_VOICE,
@@ -18,6 +20,7 @@ from .config import (
     GEMINI_TTS_MODEL,
     GEMINI_TTS_FALLBACK_MODELS,
     GEMINI_STYLE_VI,
+    GEMINI_BRISK_STYLE_VI,
     SCENE_TAIL_PAD_SEC,
 )
 
@@ -27,21 +30,12 @@ def load_script(script_path):
     if not os.path.exists(script_path):
         raise FileNotFoundError(f"Script file not found: {script_path}")
 
-    with open(script_path, "r", encoding="utf-8") as f:
-        raw_lines = [line.strip() for line in f if line.strip()]
-
-    clean_lines = []
-    for line in raw_lines:
-        # Strip leading numbers like '01.', '1.', '01 -', etc.
-        cleaned = re.sub(r'^\d+[\.\-_:\s]+', '', line).strip()
-        if cleaned:
-            clean_lines.append(cleaned)
-
-    return clean_lines
+    return read_lines(script_path)
 
 
 def _wav_bytes_to_mp3(wav_bytes, out_mp3):
     """Transcodes in-memory WAV bytes to MP3 using ffmpeg with subtle tail breathing room."""
+    partial = Path(out_mp3).with_suffix(".partial.mp3")
     cmd = [
         FFMPEG_PATH,
         "-y",
@@ -50,12 +44,13 @@ def _wav_bytes_to_mp3(wav_bytes, out_mp3):
         "-af", f"apad=pad_dur={SCENE_TAIL_PAD_SEC}",
         "-c:a", "libmp3lame",
         "-b:a", "192k",
-        out_mp3,
+        str(partial),
     ]
     res = subprocess.run(cmd, input=wav_bytes, capture_output=True)
-    if res.returncode != 0 or not os.path.exists(out_mp3) or os.path.getsize(out_mp3) == 0:
+    if res.returncode != 0 or not tts_cache.has_audio(partial):
         err_msg = res.stderr.decode("utf-8", errors="ignore")[-400:]
         raise RuntimeError(f"FFmpeg WAV->MP3 failed: {err_msg}")
+    partial.replace(out_mp3)
 
 
 def _pcm_to_wav_bytes(pcm_int16: np.ndarray, sample_rate: int, n_channels: int = 1) -> bytes:
@@ -147,9 +142,14 @@ def _split_wav_by_lines(wav_bytes: bytes, texts: list[str]) -> list[bytes]:
     return out_wavs
 
 
-def _resolve_gemini_style(style):
-    """Uses the channel's Vietnamese narration style unless a custom style is given."""
-    return style or GEMINI_STYLE_VI
+def _resolve_gemini_style(style, voice=DEFAULT_VOICE):
+    """Keep existing non-Baritone voices and their cache keys unchanged."""
+    return style or (GEMINI_STYLE_VI if voice == DEFAULT_VOICE else GEMINI_BRISK_STYLE_VI)
+
+
+def preview_key(text, voice):
+    style = _resolve_gemini_style(None, voice) if voice.startswith("gemini:") else ""
+    return tts_cache.line_cache_key(text, voice, style)
 
 
 def _create_fast_genai_client():
@@ -272,15 +272,22 @@ async def _synthesize_line_edge(idx, total, text, voice, out_mp3, max_retries=8)
     last_err = None
     for attempt in range(1, max_retries + 1):
         try:
-            communicate = edge_tts.Communicate(text, voice)
+            communicate = edge_tts.Communicate(text, voice, boundary="WordBoundary")
+            words = []
             audio_chunk = bytearray()
             async for chunk in communicate.stream():
                 if chunk["type"] == "audio":
                     audio_chunk.extend(chunk["data"])
+                elif chunk["type"] == "WordBoundary":
+                    words.append({"text": chunk["text"], "start": chunk["offset"] / 10_000_000})
 
             if len(audio_chunk) > 0:
-                with open(out_mp3, "wb") as f_out:
-                    f_out.write(audio_chunk)
+                partial = Path(out_mp3).with_suffix(".partial.mp3")
+                partial.write_bytes(audio_chunk)
+                partial.replace(out_mp3)
+                if words:
+                    from .speech_timing import save_words
+                    save_words(out_mp3, words)
                 print(f"  [{idx:02d}/{total}] Generated {os.path.basename(out_mp3)}", flush=True)
                 await asyncio.sleep(0.5)
                 return
@@ -308,13 +315,12 @@ def generate_audio(script_path, audio_dir, voice=DEFAULT_VOICE, force=False, sty
     os.makedirs(audio_dir, exist_ok=True)
     lines = load_script(script_path)
 
-    results = []
     pending_items = []
 
     print(f"-> Generating voiceover ({len(lines)} lines) using voice: {voice}", flush=True)
 
     is_gemini = voice.startswith("gemini:")
-    narration_style = _resolve_gemini_style(style) if is_gemini else ""
+    narration_style = _resolve_gemini_style(style, voice) if is_gemini else ""
     manifest = tts_cache.load_manifest(audio_dir)
     # What the narrator speaks (terms/units expanded); subtitles keep the original script text.
     spoken = {idx: normalize_for_tts(text) for idx, text in enumerate(lines, 1)}
@@ -339,48 +345,67 @@ def generate_audio(script_path, audio_dir, voice=DEFAULT_VOICE, force=False, sty
             flush=True,
         )
 
-    # Remove stale audio first so a file on disk always means "synthesized from the current text".
-    for _, _, out_mp3 in pending_items:
-        if os.path.exists(out_mp3):
-            os.remove(out_mp3)
+    if not lines:
+        raise ValueError("Kịch bản trống.")
+    # Stage new audio on the same volume. A service failure must not erase usable takes.
+    folder = Path(audio_dir)
+    with TemporaryDirectory(dir=folder, prefix="tts_") as tmp:
+        staged = [(idx, text, str(Path(tmp) / Path(out).name))
+                  for idx, text, out in pending_items]
+        try:
+            if staged:
+                if is_gemini:
+                    client = _create_fast_genai_client()
+                    _synthesize_batch_gemini(
+                        client, staged, len(lines), voice.split(":", 1)[1], narration_style,
+                        set(), batch_size=5
+                    )
+                else:
+                    asyncio.run(_batch_generate_edge(staged, len(lines), voice))
+                if any(not tts_cache.has_audio(path) for _, _, path in staged):
+                    raise ValueError("Dịch vụ TTS trả về tệp trống.")
+        finally:
+            # Save completed takes even when a later request runs out of quota.
+            ready = set(keys) - {idx for idx, _, _ in staged}
+            for idx, _, path in staged:
+                audio = Path(path)
+                dest = folder / audio.name
+                if not tts_cache.has_audio(audio):
+                    old = (manifest or {}).get("lines", {}).get(f"{idx:02d}", {})
+                    if dest.exists() and old.get("key") and old["key"] != keys[idx]:
+                        backup = dest.with_suffix(".previous.mp3")
+                        if not backup.exists():
+                            dest.replace(backup)
+                    continue
+                audio.replace(dest)
+                words = audio.with_suffix(".words.json")
+                if words.is_file():
+                    words.replace(folder / words.name)
+                ready.add(idx)
+            if ready:
+                done = [(idx, keys[idx], lines[idx - 1]) for idx in sorted(ready)]
+                tts_cache.save_manifest(audio_dir, tts_cache.record_lines(manifest, voice, done))
 
-    try:
-        if pending_items:
-            if is_gemini:
-                voice_name = voice.split(":", 1)[1]
-                client = _create_fast_genai_client()
-                exhausted_models = set()
-                _synthesize_batch_gemini(
-                    client, pending_items, len(lines), voice_name, narration_style, exhausted_models, batch_size=5
-                )
-            else:
-                asyncio.run(_batch_generate_edge(pending_items, len(lines), voice))
-            print(f"  [OK] Generated {len(pending_items)} audio files successfully.", flush=True)
-    finally:
-        # Record every line whose audio now exists, even if synthesis stopped midway.
-        done = [
-            (idx, keys[idx], text)
-            for idx, text in enumerate(lines, 1)
-            if tts_cache.has_audio(os.path.join(audio_dir, f"{idx:02d}_voice.mp3"))
-        ]
-        tts_cache.save_manifest(audio_dir, tts_cache.record_lines(manifest, voice, done))
-
-    full_audio = bytearray()
-    for idx, text in enumerate(lines, 1):
-        out_mp3 = os.path.join(audio_dir, f"{idx:02d}_voice.mp3")
-        with open(out_mp3, "rb") as f_in:
-            full_audio.extend(f_in.read())
-        results.append({
-            "index": idx,
-            "text": text,
-            "audio_path": out_mp3
-        })
-
-    master_mp3 = os.path.join(audio_dir, "full_voiceover.mp3")
-    with open(master_mp3, "wb") as f_out:
-        f_out.write(full_audio)
-
+        results = [{"index": i, "text": line, "audio_path": str(folder / f"{i:02d}_voice.mp3")}
+                   for i, line in enumerate(lines, 1)]
+        _join_voiceover(folder, results, Path(tmp).resolve())
     return results
+
+
+def _join_voiceover(folder, items, tmp):
+    """Decode the MP3s separately so headers and encoder delays are handled per take."""
+    inputs = []
+    for item in items:
+        inputs.extend(["-i", Path(item["audio_path"]).name])
+    master = tmp / "full_voiceover.mp3"
+    streams = "".join(f"[{i}:a:0]" for i in range(len(items)))
+    graph = f"{streams}concat=n={len(items)}:v=0:a=1[out]"
+    cmd = [FFMPEG_PATH, "-v", "error", "-nostdin", *inputs, "-filter_complex", graph,
+           "-map", "[out]", "-c:a", "libmp3lame", "-b:a", "192k", str(master)]
+    proc = subprocess.run(cmd, cwd=folder, capture_output=True)
+    if proc.returncode:
+        raise RuntimeError(f"Lỗi ghép giọng đọc: {proc.stderr.decode('utf-8', 'replace')[-500:]}")
+    master.replace(folder / master.name)
 
 
 def synthesize_preview(text, out_mp3, voice=DEFAULT_VOICE, force=False):
@@ -391,7 +416,7 @@ def synthesize_preview(text, out_mp3, voice=DEFAULT_VOICE, force=False):
 
     if voice.startswith("gemini:"):
         voice_name = voice.split(":", 1)[1]
-        style = GEMINI_STYLE_VI
+        style = _resolve_gemini_style(None, voice)
         client = _create_fast_genai_client()
         _synthesize_line_gemini(client, 1, 1, text, voice_name, style, out_mp3)
     else:

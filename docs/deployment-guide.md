@@ -25,13 +25,12 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
 pip install -r requirements.txt
-pip install numpy scipy        # dùng trực tiếp trong core/tts.py và core/motion_25d.py
 
 # Trình duyệt cho Playwright (bot dùng channel="chrome" nên cần Chrome đã cài sẵn)
 python -m playwright install chrome
 ```
 
-> `requirements.txt` hiện chưa khai báo `numpy` và `scipy`; chúng thường được kéo theo qua `rembg`, nhưng nên cài tường minh như trên.
+> `requirements.txt` đã khai báo NumPy, SciPy và các gói OCR Windows. Chạy `python -m pip check` để kiểm tra môi trường.
 
 ## 3. Cấu hình API key
 
@@ -51,8 +50,7 @@ Không có key vẫn chạy được nếu chọn giọng Edge TTS (`vi-VN-NamMi
 
 1. **Kiểm tra test**:
    ```powershell
-   python -m unittest discover -s tests
-   python -m unittest discover -s .agents/skills/shorts-maker/scripts -p "test_*.py"
+   python run_tests.py
    ```
 2. **Mở Studio**: nhấp đúp `run_studio.bat` (đặt code page 65001 + `PYTHONIOENCODING=utf-8`).
 3. **Bot Google Flow lần đầu**: Chrome mở với hồ sơ riêng `user_data/` → đăng nhập Google thủ công 1 lần; các lần sau giữ phiên đăng nhập.
@@ -81,7 +79,7 @@ Khi thêm hoặc đổi file nhạc/âm thanh, cập nhật `resources/CREDITS.m
 ```powershell
 git pull
 pip install -r requirements.txt --upgrade
-python -m unittest discover -s tests
+python run_tests.py
 ```
 
 Danh sách model trong `GEMINI_TTS_FALLBACK_MODELS` (`core/config.py`) nên được rà định kỳ, bỏ model đã ngừng hoạt động.

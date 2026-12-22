@@ -1,6 +1,8 @@
 {
   "_ghi_chu": "Từ điển phát âm áp dụng TRƯỚC khi gửi câu thoại sang TTS. Phụ đề vẫn hiển thị chữ gốc. Sửa file này sẽ làm các câu có chứa từ bị đổi được tạo lại audio ở lần render sau. Cần nghe thử để chốt cách đọc.",
   "terms": {
+    "bit": "bít",
+    "byte": "bai",
     "LFP": "L F P",
     "NCM": "N C M",
     "NMC": "N M C",
@@ -20,9 +22,15 @@
     "AMOLED": "a mô lét",
     "RO": "R O",
     "TDS": "T D S",
-    "ANC": "A N C"
+    "ANC": "A N C",
+    "mid motor": "mít mô tơ",
+    "Mid motor": "mít mô tơ",
+    "Mid Motor": "mít mô tơ",
+    "IC": "i xê",
+    "mô-tơ": "mô tơ"
   },
   "units": {
+    "MB/s": "mê ga bai trên giây",
     "kWh": "ki lô oát giờ",
     "Wh/kg": "oát giờ trên ki lô gam",
     "Wh": "oát giờ",

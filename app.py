@@ -16,10 +16,12 @@ if sys.stdout.encoding != 'utf-8':
     except Exception:
         pass
 
-from core.config import BASE_DIR, PROJECTS_DIR, RESOURCES_DIR, FFMPEG_PATH, DEFAULT_BGM_VOLUME, VOICES_VI
+from core.config import BASE_DIR, PROJECTS_DIR, RESOURCES_DIR, FFMPEG_PATH, DEFAULT_BGM_VOLUME, VOICES_VI, DEFAULT_VOICE
 from core.sorter import sort_media_by_prompts
+from core.studio_v4 import StudioV4
+from core.editorial import TEMPLATES
 from core.renderer import get_bgm_path
-from core.tts import load_script, synthesize_preview
+from core.tts import load_script, synthesize_preview, preview_key
 from make_video import get_media_dir, get_script_path, cmd_new_project
 
 SETTINGS_FILE = os.path.join(BASE_DIR, "app_settings.json")
@@ -28,7 +30,7 @@ LANG = "vi"  # single Vietnamese channel: suffix of script_vi.txt, video_vi/, sh
 def load_settings():
     default_settings = {
         "last_project": "",
-        "last_voice_vi_idx": 0,
+        "last_voice_vi_id": DEFAULT_VOICE,
         "last_prompt_file": "",
         "bot_wait_min": 25,
         "bot_wait_max": 40
@@ -52,9 +54,9 @@ def save_settings(settings):
 class VatChanhStudioApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("Vắt Chanh Công Nghệ Studio - Video Automation Suite")
-        self.root.geometry("860x720")
-        self.root.minsize(820, 640)
+        self.root.title("Vắt Chanh Công Nghệ Studio V4")
+        self.root.geometry("980x780")
+        self.root.minsize(900, 720)
         self.root.configure(bg="#0F172A")
 
         self.bot_proc = None
@@ -100,7 +102,7 @@ class VatChanhStudioApp:
         header_frame = ttk.Frame(self.root, style="Dark.TFrame")
         header_frame.pack(fill="x", padx=18, pady=(14, 8))
 
-        lbl_title = ttk.Label(header_frame, text="VẮT CHANH CÔNG NGHỆ STUDIO", style="Header.TLabel")
+        lbl_title = ttk.Label(header_frame, text="VẮT CHANH CÔNG NGHỆ STUDIO V4", style="Header.TLabel")
         lbl_title.pack(anchor="w")
         lbl_slogan = ttk.Label(header_frame, text="Vắt sạch thông số, giữ lại cách dùng. | Extracting Value from Everyday Tech", style="SubHeader.TLabel")
         lbl_slogan.pack(anchor="w", pady=(2, 0))
@@ -113,7 +115,7 @@ class VatChanhStudioApp:
         notebook.add(tab_render, text="  🎬 Dựng Video (Render)  ")
         self.build_render_tab(tab_render)
 
-        # Tab 2: Xóa Logo/Star Gemini
+        self.v4 = StudioV4(self, notebook)
 
         # Tab 3: Bot Auto Flow
         tab_bot = ttk.Frame(notebook, style="Dark.TFrame")
@@ -150,8 +152,15 @@ class VatChanhStudioApp:
         btn_new.pack(side="left", padx=4)
 
         # Project Info
-        self.lbl_proj_info = ttk.Label(card, text="Trạng thái: Vui lòng chọn dự án...", style="CardMuted.TLabel")
-        self.lbl_proj_info.pack(anchor="w", pady=(6, 10))
+        info = ttk.Frame(card, style="Card.TFrame")
+        info.pack(fill="x", pady=(6, 10))
+        self.source_format = tk.StringVar(value="Short 9:16")
+        mode = ttk.Combobox(info, values=("Short 9:16", "Video 16:9"), state="readonly",
+                            width=13, textvariable=self.source_format)
+        mode.pack(side="left", padx=(0, 8))
+        mode.bind("<<ComboboxSelected>>", self.on_project_selected)
+        self.lbl_proj_info = ttk.Label(info, text="Vui lòng chọn dự án...", style="CardMuted.TLabel")
+        self.lbl_proj_info.pack(side="left")
 
         # 3. Voice selection
         v_frame = ttk.Frame(card, style="Card.TFrame")
@@ -234,8 +243,10 @@ class VatChanhStudioApp:
 
     def init_voice_list(self):
         self.cbo_voice["values"] = [v[0] for v in VOICES_VI]
-        saved_idx = self.settings.get("last_voice_vi_idx", 0)
-        self.cbo_voice.current(saved_idx if 0 <= saved_idx < len(VOICES_VI) else 0)
+        # Old indices referred to a different list. Select by stable voice ID.
+        ids = [voice for _, voice in VOICES_VI]
+        saved = self.settings.get("last_voice_vi_id")
+        self.cbo_voice.current(ids.index(saved if saved in ids else DEFAULT_VOICE))
         self.btn_open_script.config(text="📝 Mở Thoại (script_vi.txt)")
         self.update_bgm_info()
         self.on_project_selected()
@@ -384,7 +395,8 @@ class VatChanhStudioApp:
                 subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.bot_proc.pid)], capture_output=True)
             except Exception:
                 pass
-        self.settings["last_voice_vi_idx"] = self.cbo_voice.current()
+        self.settings.pop("last_voice_vi_idx", None)
+        self.settings["last_voice_vi_id"] = self._get_selected_voice()[1]
         self.settings["last_prompt_file"] = self.ent_prompt_file.get().strip()
         self.settings["last_project"] = self.cbo_project.get().strip()
         w_min, w_max = self._get_bot_wait_range()
@@ -413,21 +425,25 @@ class VatChanhStudioApp:
         p_dir = os.path.join(PROJECTS_DIR, proj_name)
         lang = LANG
 
+        if proj_name != getattr(self, "_active_project", None):
+            self._active_project = proj_name
+            self.v4.select(proj_name)
         short_script = os.path.join(p_dir, f"script_short_{lang}.txt")
         short_media_dir = os.path.join(p_dir, f"video_short_{lang}")
-        if self._is_short_first_only(p_dir, lang) and os.path.isdir(short_media_dir):
+        if self._uses_short_script(p_dir, lang):
             media_dir = short_media_dir
             script_file = short_script
         else:
             media_dir = get_media_dir(p_dir)
             script_file = get_script_path(p_dir)
 
-        valid_exts = ('.jpg', '.jpeg', '.png', '.webp', '.mp4', '.mov', '.webm')
+        self.btn_open_script.config(text=f"📝 Mở thoại ({os.path.basename(script_file)})")
+        valid_exts = ('.jpg', '.jpeg', '.png', '.webp', '.mp4', '.mov', '.webm', '.avi', '.mkv', '.m4v')
         media_count = len([f for f in os.listdir(media_dir) if f.lower().endswith(valid_exts)]) if os.path.exists(media_dir) else 0
         line_count = 0
         if os.path.exists(script_file):
             with open(script_file, "r", encoding="utf-8", errors="ignore") as f:
-                line_count = len([l.strip() for l in f if l.strip()])
+                line_count = sum(1 for l in f if l.strip() and not l.lstrip().startswith("#"))
 
         shorts_dir = os.path.join(p_dir, f"shorts_{lang}")
         shorts_cnt = len([f for f in os.listdir(shorts_dir) if f.lower().endswith(".mp4")]) if os.path.isdir(shorts_dir) else 0
@@ -439,8 +455,8 @@ class VatChanhStudioApp:
 
     def prompt_new_project(self):
         new_win = tk.Toplevel(self.root)
-        new_win.title("Tạo dự án mới (Flow V3)")
-        new_win.geometry("420x185")
+        new_win.title("Tạo dự án mới · Studio V4")
+        new_win.geometry("460x248")
         new_win.configure(bg="#0F172A")
         new_win.grab_set()
 
@@ -462,6 +478,10 @@ class VatChanhStudioApp:
             font=("Segoe UI", 9, "bold"),
         )
         chk_sf.pack(pady=6)
+        ttk.Label(new_win, text="Chọn cấu trúc kịch bản", style="Card.TLabel").pack()
+        template = ttk.Combobox(new_win, state="readonly", values=[v[0] for v in TEMPLATES.values()])
+        template.pack(pady=4)
+        template.current(0)
 
         def do_create():
             name = ent.get().strip()
@@ -471,7 +491,11 @@ class VatChanhStudioApp:
             if os.path.exists(p_dir):
                 messagebox.showerror("Lỗi", "Tên dự án đã tồn tại!")
                 return
-            cmd_new_project(name, short_first=var_sf.get())
+            try:
+                cmd_new_project(name, short_first=var_sf.get(), template=list(TEMPLATES)[template.current()])
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Không tạo được dự án", str(exc))
+                return
             new_win.destroy()
             self.refresh_projects()
             self.cbo_project.set(name)
@@ -481,9 +505,10 @@ class VatChanhStudioApp:
 
         ttk.Button(new_win, text="Tạo ngay", style="Primary.TButton", command=do_create).pack(pady=8)
 
-    def _is_short_first_only(self, p_dir, lang):
-        """True when project is in Stage-1 Shorts-First mode (script_short exists, long script not yet created)."""
-        return os.path.isfile(os.path.join(p_dir, f"script_short_{lang}.txt")) and not os.path.isfile(os.path.join(p_dir, f"script_{lang}.txt"))
+    def _uses_short_script(self, p_dir, lang):
+        """Clips cut from a long project use its script and scene numbers."""
+        return self.source_format.get() == "Short 9:16" and os.path.isfile(
+            os.path.join(p_dir, f"script_short_{lang}.txt"))
 
     def open_imgs_folder(self):
         proj_name = self.cbo_project.get()
@@ -491,7 +516,7 @@ class VatChanhStudioApp:
             return
         p_dir = os.path.join(PROJECTS_DIR, proj_name)
         lang = LANG
-        if self._is_short_first_only(p_dir, lang):
+        if self._uses_short_script(p_dir, lang):
             target_dir = os.path.join(p_dir, f"video_short_{lang}")
         else:
             target_dir = get_media_dir(p_dir)
@@ -504,7 +529,7 @@ class VatChanhStudioApp:
             return
         p_dir = os.path.join(PROJECTS_DIR, proj_name)
         lang = LANG
-        if self._is_short_first_only(p_dir, lang):
+        if self._uses_short_script(p_dir, lang):
             script_file = os.path.join(p_dir, f"script_short_{lang}.txt")
         else:
             script_file = get_script_path(p_dir)
@@ -521,7 +546,7 @@ class VatChanhStudioApp:
 
         p_dir = os.path.join(PROJECTS_DIR, proj_name)
         lang = LANG
-        if self._is_short_first_only(p_dir, lang):
+        if self._uses_short_script(p_dir, lang):
             media_dir = os.path.join(p_dir, f"video_short_{lang}")
             video_prompt_file = os.path.join(p_dir, f"prompts_short_{lang}_video.txt")
             img_prompt_file = os.path.join(p_dir, f"prompts_short_{lang}_img.txt")
@@ -594,6 +619,7 @@ class VatChanhStudioApp:
 
     def _get_voice_preview_paths(self, lang, voice_id):
         safe_voice = "".join(c if c.isalnum() or c in "-_" else "_" for c in voice_id)
+        safe_voice += "_" + preview_key(self._get_preview_sample_text(lang), voice_id)
         pre_dir = os.path.join(RESOURCES_DIR, "voice_previews")
         mp3_path = os.path.join(pre_dir, f"{safe_voice}_{lang}.mp3")
         wav_path = os.path.join(pre_dir, f"{safe_voice}_{lang}.wav")
@@ -857,6 +883,7 @@ class VatChanhStudioApp:
         voice_list = VOICES_VI
         sel_idx = self.cbo_voice.current()
         voice_id = voice_list[sel_idx][1] if 0 <= sel_idx < len(voice_list) else voice_list[0][1]
+        strict = self.v4.strict.get()
         force_flag = "--force" if self.chk_force.get() else ""
         use_25d_flag = "--25d" if self.chk_25d.get() else "--no-25d"
 
@@ -874,6 +901,8 @@ class VatChanhStudioApp:
 
         def run():
             cmd = [sys.executable, "-u", os.path.join(BASE_DIR, "make_video.py"), proj_name, "--voice", voice_id, use_25d_flag]
+            if strict:
+                cmd.append("--strict")
             if force_flag:
                 cmd.append(force_flag)
 
@@ -914,6 +943,8 @@ class VatChanhStudioApp:
             return
 
         lang, voice_id, _ = self._get_selected_voice()
+        strict = self.v4.strict.get()
+        force = self.chk_force.get()
         cfg_file = os.path.join(PROJECTS_DIR, proj_name, f"shorts_config_{lang}.json")
         if not os.path.isfile(cfg_file) and proj_name != "lfp_vs_ncm":
             messagebox.showwarning(
@@ -930,7 +961,7 @@ class VatChanhStudioApp:
         self.btn_render.config(state="disabled")
         self.btn_render_shorts.config(state="disabled")
         self.btn_stop_render.config(state="normal")
-        self.set_render_progress(5, "Đang dựng YouTube Shorts 9:16 (V3)")
+        self.set_render_progress(5, "Đang dựng YouTube Shorts 9:16 (V4)")
         self.log(f"--- BẮT ĐẦU DỰNG SHORTS 9:16: {proj_name} ---")
 
         def handle_line(text_line):
@@ -948,7 +979,9 @@ class VatChanhStudioApp:
 
         def run():
             cmd = [sys.executable, "-u", shorts_script, proj_name, "--voice", voice_id]
-            if self.chk_force.get():
+            if strict:
+                cmd.append("--strict")
+            if force:
                 cmd.append("--force-tts")
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
             self.render_proc = proc

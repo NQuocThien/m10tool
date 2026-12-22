@@ -23,6 +23,10 @@ Thumbs.db
 
 # Local App & Browser State
 app_settings.json
+client_secret*.json
+credentials.json
+youtube_token*.json
+publisher.sqlite*
 user_data/
 
 # Temp render & Archive

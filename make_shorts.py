@@ -1,4 +1,4 @@
-"""Shorts 9:16 graphics & per-scene renderer used by the V3 pipeline (.agents/skills/shorts-maker/scripts/build_shorts.py)."""
+"""Shorts 9:16 graphics & per-scene renderer used by the V4 pipeline (.agents/skills/shorts-maker/scripts/build_shorts.py)."""
 import os
 import subprocess
 from PIL import Image, ImageDraw, ImageFont
@@ -9,7 +9,7 @@ from core.config import (
     HIGHLIGHT_UNITS,
     HIGHLIGHT_KEYWORDS,
     SHORT_HOOK_BANNER_SEC,
-    SHORT_WORDS_PER_CAPTION,
+    SHORT_WORDS_PER_CAPTION, SHORT_CAPTION_Y,
 )
 from core.subtitles import compute_caption_cue_timings
 
@@ -214,7 +214,7 @@ def render_caption_strip_png(
 ):
     """
     Renders a compact 1080x270 RGBA dynamic pop-in caption pill (3-5 words per beat).
-    Positioned in the safe zone (y=1205..1475), above YouTube Shorts bottom metadata UI.
+    Placement uses SHORT_CAPTION_Y or a per-scene override.
     """
     CW, CH = 1080, 270
     img = Image.new("RGBA", (CW, CH), (0, 0, 0, 0))
@@ -277,7 +277,7 @@ def _build_short_chrome_overlay(
     static_subtitle_fallback="",
 ):
     """
-    V3 Minimal Chrome Overlay (1080x1920 RGBA):
+    V4 Minimal Chrome Overlay (1080x1920 RGBA):
     - Mode A (is_portrait=True, 9:16 native): 100% Full-Bleed (0, 0, 1080, 1920)
     - Mode B (is_portrait=False, 16:9 source): Large 1048x740 center showcase (16, 370, 1048, 740)
     """
@@ -346,7 +346,7 @@ def _build_short_chrome_overlay(
             render_caption_strip_png(tmp_cap, static_subtitle_fallback, accent_hex=accent_hex)
             if os.path.exists(tmp_cap):
                 cap_im = Image.open(tmp_cap).convert("RGBA")
-                img.alpha_composite(cap_im, (0, 1205))
+                img.alpha_composite(cap_im, (0, SHORT_CAPTION_Y))
         finally:
             if os.path.exists(tmp_cap):
                 try:
@@ -379,7 +379,7 @@ def create_short_overlay(
     is_portrait=True,
     has_related_video=False,
 ):
-    """V3 VI Short Chrome Overlay: Full-bleed (0,0,1080,1920) for 9:16 or large showcase (16,370,1048,740) for 16:9."""
+    """V4 VI Short Chrome Overlay: Full-bleed (0,0,1080,1920) for 9:16 or large showcase (16,370,1048,740) for 16:9."""
     preview_chunk = subtitle_text.split(".")[0][:42] if subtitle_text else ""
     return _build_short_chrome_overlay(
         output_png,
@@ -405,6 +405,8 @@ def _render_short_scene(
     accent_hex="#D35400",
     hook_banner_png=None,
     hook_duration=SHORT_HOOK_BANNER_SEC,
+    timed_cues=None,
+    scene=None,
 ):
     vx, vy, vw, vh = box_rect
     is_full_bleed = (vw == 1080 and vh == 1920)
@@ -412,7 +414,9 @@ def _render_short_scene(
     ext = os.path.splitext(media_path)[1].lower()
     is_vid = ext in {".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv"}
 
-    cues = compute_caption_cue_timings(subtitle_text, dur, max_words=SHORT_WORDS_PER_CAPTION) if subtitle_text else []
+    scene = scene or {}
+    caption_y = scene.get("caption_y", SHORT_CAPTION_Y)
+    cues = timed_cues or compute_caption_cue_timings(subtitle_text, dur, max_words=SHORT_WORDS_PER_CAPTION)
     cue_pngs = []
     for c_idx, cue in enumerate(cues):
         if not cue["text"].strip():
@@ -422,15 +426,19 @@ def _render_short_scene(
         cue_pngs.append((c_png, cue["start"], cue["end"]))
 
     filter_parts = []
+    is_real = scene.get("type") == "real"
+    if is_real and is_vid:
+        filter_parts.append(f"[0:v]tpad=stop_mode=clone:stop_duration={dur:.3f}[held]")
+    video_in = "[held]" if is_real and is_vid else "[0:v]"
     if is_vid:
         if is_full_bleed:
             filter_parts.append(
-                f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps={fps}[basev]"
+                f"{video_in}scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps={fps}[basev]"
             )
         else:
             tint_alpha = "0.76"
             filter_parts.append(
-                f"[0:v]fps={fps},split=2[vsrc1][vsrc2];"
+                f"{video_in}fps={fps},split=2[vsrc1][vsrc2];"
                 f"[vsrc1]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:4[blur];"
                 f"color=c={bg_hex}@{tint_alpha}:s=1080x1920:r={fps}[tint];"
                 f"[blur][tint]overlay=0:0:shortest=1[amb];"
@@ -439,7 +447,7 @@ def _render_short_scene(
             )
     else:
         total_frames = max(1, int(dur * fps))
-        max_zoom = 1.14
+        max_zoom = 1.00 if scene.get("type") in ("chart", "real") else 1.14
         step = (max_zoom - 1.00) / max(1, total_frames)
         if order_idx % 2 == 1:
             zoom_expr = f"min(zoom+{step:.6f},{max_zoom})"
@@ -491,7 +499,7 @@ def _render_short_scene(
             else f"gte(t,{c_start:.3f})*lt(t,{c_end:.3f})"
         )
         filter_parts.append(
-            f"[{cur_label}][{next_in_idx}:v]overlay=0:1205:eof_action=repeat:enable='{enable_expr}'[{nxt_label}]"
+            f"[{cur_label}][{next_in_idx}:v]overlay=0:{caption_y}:eof_action=repeat:enable='{enable_expr}'[{nxt_label}]"
         )
         cur_label = nxt_label
         next_in_idx += 1
@@ -501,13 +509,16 @@ def _render_short_scene(
 
     cmd = [FFMPEG_PATH, "-y"]
     if is_vid:
-        cmd.extend(["-stream_loop", "-1", "-t", f"{dur:.3f}", "-i", media_path])
+        if not is_real:
+            cmd.extend(["-stream_loop", "-1"])
+        cmd.extend(["-ss", str(scene.get("start", 0)), "-t", f"{dur:.3f}", "-i", media_path])
     else:
         cmd.extend(["-i", media_path])
     cmd.extend(["-i", audio_path])
     cmd.extend(extra_inputs)
     cmd.extend([
         "-filter_complex", filter_complex,
+        "-t", f"{dur:.3f}",
         "-map", "[outv]",
         "-map", "1:a:0",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
@@ -549,7 +560,8 @@ def render_short_thumbnail(cfg, hero_video_path, output_jpg, temp_dir):
     if ext in {".jpg", ".jpeg", ".png", ".webp"}:
         Image.open(hero_video_path).convert("RGB").save(raw_frame_jpg, quality=96)
     else:
-        for ss_t in ("00:00:02.50", "00:00:00.10"):
+        start = cfg.get("thumb_start", 0)
+        for ss_t in (str(start+2.5), str(start)):
             subprocess.run(
                 [FFMPEG_PATH, "-y", "-ss", ss_t, "-i", hero_video_path, "-frames:v", "1", "-update", "1", raw_frame_jpg],
                 capture_output=True,

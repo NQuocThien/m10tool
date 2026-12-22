@@ -72,7 +72,7 @@ flowchart TD
     E --> F["Tải media về video_short_vi/, Sort Resource"]
     F --> G["build_shorts.py --dry-run (audit)"]
     G --> H["build_shorts.py (render Short + thumbnail + dang_bai)"]
-    H --> I{"Sau 48h: > 2.000 views và APV > 75%?"}
+    H --> I{"Đủ 48 giờ, ≥ 2.000 lượt xem, APV ≥ 75%, ở lại ≥ 65% nếu có?"}
     I -- Không --> A
     I -- Có --> J["/video-maker: script_vi.txt 24-28 câu + prompts 16:9"]
     J --> K["Media vào video_vi/"]
@@ -115,19 +115,20 @@ Chi tiết render từng cảnh (`_render_single_scene`):
 | Ảnh, tắt 2.5D (mặc định) | Ken Burns: zoom vào/ra xen kẽ tối thiểu 8%, kèm trôi ngang nhẹ |
 | Ảnh, bật `--25d` | `rembg` tách tiền cảnh, lấp lỗ nền (`distance_transform_edt`), 2 lớp zoompan lệch nhau tạo parallax |
 
-Độ phân giải đích lấy từ **media đầu tiên**: ảnh dọc → 1080x1920, còn lại → 1920x1080. FPS 25.
+Với `studio_v4.json`, video ngang xuất 1920×1080 ở 25 FPS. Dự án cũ tự nhận diện khổ qua cảnh đầu. V4 giữ nguyên tỉ lệ và thêm viền nếu tư liệu thật khác khổ. Clip thật ngắn hơn lời được giữ ở khung cuối.
 
 ## 4. Pipeline Short 9:16 (`build_shorts.py`)
 
 ```mermaid
 flowchart TD
     P["resolve_project_paths: chọn script/media/audio theo chế độ"] --> V["load_and_validate_configs + kiểm tra số câu == số media"]
-    V --> AU["audit_shorts_retention_risks: in cảnh báo"]
+    V --> AU["Kiểm tra lời, nguồn, media, quyền sử dụng và nhịp"]
+    AU --> REVIEW["--review lấy mẫu, OCR, ghi HTML và dừng trước TTS"]
     AU --> DR{"--dry-run?"}
     DR -- Có --> END1["In tóm tắt cảnh mở đầu, dừng"]
     DR -- Không --> TTS["generate_audio (đồng bộ cache)"]
     TTS --> LOOP["Với mỗi Short trong config"]
-    LOOP --> PA["_prepare_punchy_short_audio: cắt lặng, x1.18, EQ 3kHz, SFX"]
+    LOOP --> PA["_prepare_punchy_short_audio: cắt lặng, x1.04, EQ 3kHz, SFX"]
     PA --> SR["generate_subtitles (tính thời lượng)"]
     SR --> HB["render_hook_banner_png (3.2s đầu)"]
     HB --> SC["_render_short_scene song song: nền + overlay + hook + caption động"]
@@ -143,7 +144,7 @@ Bố cục khung 1080x1920:
 | Dọc (cao > rộng) | **Full-bleed** 1080x1920 |
 | Ngang | Nền mờ (`boxblur`) phủ lớp kem `#FAF7F2` 76% + khung hero `1048x740` |
 | Hook banner | Overlay tại `y=152`, chỉ hiện `0..3.2s` cảnh 1 |
-| Caption động | PNG 3–5 từ, overlay tại `y=1205`, thời điểm theo `compute_caption_cue_timings` |
+| Caption động | PNG 3–5 từ, overlay tại `y=1205`, có thể đổi `caption_y` theo cảnh. Dùng mốc từ, mức âm và khoảng nghỉ trước khi dùng ước lượng theo chữ |
 
 Chọn chế độ trong `resolve_project_paths`:
 

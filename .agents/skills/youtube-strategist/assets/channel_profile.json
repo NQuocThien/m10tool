@@ -1,0 +1,76 @@
+{
+  "channel_name": "Vắt Chanh Công Nghệ",
+  "slogan": "Vắt sạch thông số, giữ lại cách dùng.",
+  "language": "vi",
+  "audience_profile": "Nam giới 18-45 tuổi tại Việt Nam, quan tâm phần cứng thực dụng, điện - di động - xe điện - mạng Wi-Fi, thích bóc mẽ thông số ảo và tối ưu tiền bạc.",
+  "core_pillars": {
+    "charging_cables": {
+      "label": "Sạc nhanh & Cáp / Pin dự phòng",
+      "keywords": [
+        "sạc", "gan", "pd", "pps", "cáp", "type-c", "usb-c", "lightning",
+        "magsafe", "qi2", "pin dự phòng", "sạc dự phòng", "củ sạc", "charger", "cable", "powerbank"
+      ]
+    },
+    "smartphone_hardware": {
+      "label": "Pin, Nhiệt độ & Phần cứng Smartphone",
+      "keywords": [
+        "điện thoại", "smartphone", "iphone", "samsung", "xiaomi", "oled", "amoled",
+        "pwm", "màn hình", "silicon-carbon", "ốp lưng", "sạc qua đêm", "phone"
+      ]
+    },
+    "home_wifi": {
+      "label": "Wi-Fi Nhà Ống & Thiết bị Mạng",
+      "keywords": [
+        "wifi", "wi-fi", "router", "modem", "5ghz", "2.4ghz", "6ghz", "mesh",
+        "băng tần", "xuyên tường", "mạng", "cáp quang", "antena", "râu wifi"
+      ]
+    },
+    "ev_mobility": {
+      "label": "Xe máy điện & Công nghệ Pin / Động cơ",
+      "keywords": [
+        "xe máy điện", "xe điện", "lfp", "ncm", "graphene", "ắc quy", "lithium",
+        "ip67", "hub_motor", "hub motor", "cvt", "scooter", "solid_state", "thể rắn",
+        "quãng đường", "range", "bms"
+      ]
+    }
+  },
+  "bridge_pillars": {
+    "smart_home_sensors": {
+      "label": "Smart Home & Robot hút bụi (Nhánh phụ bắc cầu từ Pin/Wi-Fi)",
+      "max_per_week": 1,
+      "keywords": [
+        "robot hút bụi", "lidar", "zigbee", "matter", "nhà thông minh", "smart home",
+        "công tắc thông minh", "camera an ninh", "cảm biến", "pa lực hút"
+      ],
+      "bridge_rule": "Chỉ triển khai sau khi kênh hồi phục >2.000 views/Short; bắt buộc đánh góc Phần cứng / Wi-Fi 2.4GHz / Pin / Cảm biến LiDAR, cấm đánh góc dọn nhà nội trợ."
+    }
+  },
+  "off_pillar_traps": {
+    "appliance_housework": {
+      "label": "Gia dụng Bếp / Lọc nước (Nguy cơ lệch tệp Audience Whiplash)",
+      "keywords": [
+        "lọc nước", "màng ro", "ro_water", "ro_filter", "lõi lọc", "tds",
+        "bếp từ", "hồng ngoại", "induction", "infrared", "nồi chiên", "máy giặt", "rửa bát"
+      ],
+      "risk_note": "Đối chiếu phản hồi thực tế trước khi thử chủ đề mới."
+    }
+  },
+  "benchmarks": {
+    "min_age_hours": 48,
+    "short_viewed_target_pct": 75.0,
+    "short_viewed_danger_pct": 65.0,
+    "short_apv_target_pct": 85.0,
+    "short_apv_expand_gate_pct": 75.0,
+    "short_apv_danger_pct": 60.0,
+    "short_views_expand_gate": 2000,
+    "long_ctr_target_pct": 6.0,
+    "long_ctr_danger_pct": 4.0,
+    "long_avd_target_pct": 45.0,
+    "sub_rate_target_pct": 0.5,
+    "sub_rate_danger_pct": 0.2,
+    "max_consecutive_same_pillar": 2,
+    "min_same_device_gap_days": 7,
+    "short_publish_slot": "19:30 (phụ: 11:45)",
+    "long_publish_slot": "Thứ Sáu hoặc Thứ Bảy 19:30 (cách Short >= 6 tiếng)"
+  }
+}

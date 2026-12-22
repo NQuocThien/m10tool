@@ -24,7 +24,12 @@ from core.config import (
     SHORT_MAX_DURATION_SEC,
 )
 from core.renderer import get_bgm_path
-from core.sorter import get_sorted_images
+from tempfile import TemporaryDirectory
+from core.media_plan import plan_media
+from core.review import review
+from core.duration import media_seconds
+from core.standards import (SHORT_VOICE_SPEED, SHORT_TAIL_SEC, SHORT_TARGET_MAX,
+                            SHORT_TITLE_MAX, duration_warning)
 from core.subtitles import generate_subtitles
 from core.tts import generate_audio, load_script
 from core.tts_cache import read_cached_voice
@@ -56,7 +61,7 @@ REQUIRED_FIELDS = [
 def resolve_project_paths(proj_name, media_dir_override=None, audio_dir_override=None):
     """
     Resolve script, media, audio, config, and output paths for both:
-    - V3 Shorts-First projects (script_short_vi.txt + video_short_vi/ + audio_short_vi/)
+    - V4 Shorts-First projects (script_short_vi.txt + video_short_vi/ + audio_short_vi/)
     - Legacy / Long-form projects (script_vi.txt + video_vi/ + audio_vi/)
     """
     proj_dir = os.path.join(PROJECTS_DIR, proj_name)
@@ -72,7 +77,7 @@ def resolve_project_paths(proj_name, media_dir_override=None, audio_dir_override
     max_cfg_sc = 0
     if os.path.isfile(config_path):
         try:
-            with open(config_path, "r", encoding="utf-8") as f_cfg:
+            with open(config_path, "r", encoding="utf-8-sig") as f_cfg:
                 raw_cfgs = json.load(f_cfg)
             if isinstance(raw_cfgs, list):
                 for c in raw_cfgs:
@@ -111,6 +116,9 @@ def resolve_project_paths(proj_name, media_dir_override=None, audio_dir_override
             if is_short_first
             else [f"video_{LANG}", f"imgs_{LANG}", "imgs-clean", "imgs", f"video_short_{LANG}"]
         )
+        if is_short_first and os.path.isfile(os.path.join(proj_dir, "studio_v4.json")):
+            # A V4 Short may use only charts/footage while video_vi holds a different script.
+            candidates = candidates[:2]
         media_dir = next(
             (os.path.join(proj_dir, c) for c in candidates if _has_valid_media(os.path.join(proj_dir, c))),
             None,
@@ -154,20 +162,39 @@ def load_and_validate_configs(config_path, total_scenes, proj_name=None):
     """Load shorts_config_vi.json and validate required fields."""
     if not os.path.isfile(config_path):
         raise FileNotFoundError(f"Shorts config not found: {config_path}")
-    with open(config_path, "r", encoding="utf-8") as f:
+    with open(config_path, "r", encoding="utf-8-sig") as f:
         configs = json.load(f)
 
     if not isinstance(configs, list) or not configs:
         raise ValueError("Shorts config must be a non-empty JSON array.")
 
+    seen_ids = set()
     for idx, cfg in enumerate(configs, 1):
+        if not isinstance(cfg, dict):
+            raise ValueError(f"Mục {idx} phải là một đối tượng cấu hình Short.")
         missing = [k for k in REQUIRED_FIELDS if k not in cfg]
         if missing:
             raise ValueError(f"Episode #{idx} ({cfg.get('id', '?')}) missing fields: {missing}")
-        if not cfg["scenes"]:
+        short_id = cfg["id"]
+        if (not isinstance(short_id, str) or not re.fullmatch(r"[\w.-]+", short_id)
+                or short_id.startswith(".") or short_id.casefold() in seen_ids):
+            raise ValueError(f"ID Short không hợp lệ hoặc trùng: {short_id}")
+        seen_ids.add(short_id.casefold())
+        speed = cfg.get("voice_speed", SHORT_VOICE_SPEED)
+        if type(speed) not in (int, float) or not .85 <= speed <= 1.25:
+            raise ValueError(f"voice_speed của {short_id} phải từ 0.85 đến 1.25.")
+        if any(not isinstance(cfg[k], str) for k in REQUIRED_FIELDS
+               if k not in ("scenes", "thumb_scene", "yt_titles")):
+            raise ValueError(f"Kiểm tra các trường văn bản của {short_id}.")
+        if not re.fullmatch(r"#?[A-Fa-f0-9]{6}", cfg["accent_color"]):
+            raise ValueError(f"accent_color của {short_id} cần mã màu 6 chữ số hex.")
+        titles = cfg["yt_titles"]
+        if not isinstance(titles, list) or not titles or not all(isinstance(t, str) and t.strip() for t in titles):
+            raise ValueError(f"yt_titles của {short_id} cần danh sách tiêu đề.")
+        if not isinstance(cfg["scenes"], list) or not cfg["scenes"]:
             raise ValueError(f"Episode {cfg['id']} has empty scenes list.")
         for sc in cfg["scenes"] + [cfg["thumb_scene"]]:
-            if not isinstance(sc, int) or sc < 1 or sc > total_scenes:
+            if type(sc) is not int or sc < 1 or sc > total_scenes:
                 raise ValueError(f"Episode {cfg['id']} scene {sc} out of range 1..{total_scenes}")
 
     return configs
@@ -193,9 +220,9 @@ _SPOILER_TITLE_PATTERNS = (
 )
 
 
-def audit_shorts_retention_risks(configs, all_lines, all_media):
+def audit_shorts_retention_risks(configs, all_lines, all_media, output_dir=None):
     """
-    V3 Retention Risk Auditor:
+    V4 Retention Risk Auditor:
     Detects static .jpg openers, duplicated scene[0], 100% static episodes, weak verbal hooks,
     over-length episodes (>38s / >7 scenes), banned 'TẬP X/N' labels, and spoiler/overlong titles.
     """
@@ -237,30 +264,31 @@ def audit_shorts_retention_risks(configs, all_lines, all_media):
                 f"[RETENTION RISK] {ep_id}: 0 animated .mp4 clips across scenes {scenes} (100% static images)!"
             )
 
-        # 4. Weak academic opener or missing concrete numbers in first spoken line
+        # 4. Avoid generic transitions in the first line.
         if 1 <= sc0 <= len(all_lines):
             first_line = all_lines[sc0 - 1].strip()
             lower_line = first_line.lower()
             if any(lower_line.startswith(p) for p in _WEAK_OPENER_PREFIXES):
                 warnings.append(
                     f"[RETENTION RISK] {ep_id}: Scene #{sc0:02d} opens with academic transition ('{first_line[:48]}...'). "
-                    f"Use a shocking number or direct pain hook!"
-                )
-            elif not any(ch.isdigit() for ch in first_line):
-                warnings.append(
-                    f"[RETENTION TIP] {ep_id}: Opening scene #{sc0:02d} has no concrete number ('{first_line[:48]}...'). "
-                    f"Adding a number in the first 3s boosts stop-scroll rate."
+                    f"Mở bằng câu hỏi hoặc hiện tượng có thể kiểm chứng."
                 )
 
-        # 5. Scene count & estimated duration check (>38s kills APV on new channels)
+        # Draft only. Actual length is checked on the final MP4 including outro.
         total_words = sum(len(all_lines[sc - 1].split()) for sc in scenes if 1 <= sc <= len(all_lines))
-        # At 1.18x tightened Vietnamese TTS (~3.35 words/sec + 0.08s pad/scene)
-        est_dur_sec = (total_words / 3.35) + len(scenes) * 0.12
-        if len(scenes) > SHORT_IDEAL_MAX_SCENES or est_dur_sec > SHORT_MAX_DURATION_SEC:
-            warnings.append(
-                f"[RETENTION RISK] {ep_id}: Too long ({len(scenes)} scenes, ~{est_dur_sec:.1f}s est > {SHORT_MAX_DURATION_SEC:.0f}s target). "
-                f"Trim to 5-7 crisp scenes (24-34s) so APV exceeds 85%!"
-            )
+        est_dur_sec = total_words / (3.4 * cfg.get("voice_speed", SHORT_VOICE_SPEED)) + len(scenes) * SHORT_TAIL_SEC
+        rendered = os.path.join(output_dir, f"{ep_id}.mp4") if output_dir else None
+        if len(scenes) > SHORT_IDEAL_MAX_SCENES:
+            warnings.append(f"[RETENTION RISK] {ep_id}: Too long ({len(scenes)} scenes, mục tiêu ≤ {SHORT_IDEAL_MAX_SCENES}).")
+        if rendered and os.path.isfile(rendered):
+            duration = media_seconds(rendered)
+            measured = f"{duration:.3f}s" if duration else "chưa đo được"
+            print(f"[V4] Bản xuất trước · {ep_id} · {measured}")
+            if risk := duration_warning(duration):
+                print(f"[V4] {risk}")
+        elif est_dur_sec >= SHORT_MAX_DURATION_SEC:
+            warnings.append(f"[RETENTION RISK] {ep_id}: Ước tính sơ bộ {est_dur_sec:.1f}s, "
+                            f"mục tiêu tối đa {SHORT_TARGET_MAX}s. Kiểm tra MP4 sau dựng.")
 
         # 6. Ban 'TẬP 1/4' / 'EPISODE 1' badges that cause cold-feed viewers to swipe away
         for fld in ("badge", "title_line1", "thumb_sub_badge"):
@@ -272,12 +300,12 @@ def audit_shorts_retention_risks(configs, all_lines, all_media):
                 )
                 break
 
-        # 7. Audit YouTube titles for length (>72 chars) and answer-spoiling phrases
+        # 7. Audit YouTube titles for length (above editorial target) and answer-spoiling phrases
         for yt_t in cfg.get("yt_titles", []):
             clean_t = re.sub(r"(?i)#shorts\b", "", yt_t).strip()
-            if len(clean_t) > 72:
+            if len(clean_t) > SHORT_TITLE_MAX:
                 warnings.append(
-                    f"[CTR TIP] {ep_id}: Title too long ({len(clean_t)} chars > 72, truncates on mobile): '{clean_t[:52]}...'"
+                    f"[CTR TIP] {ep_id}: Title too long ({len(clean_t)} chars > {SHORT_TITLE_MAX}): '{clean_t[:52]}...'"
                 )
             if any(sp in clean_t.lower() for sp in _SPOILER_TITLE_PATTERNS):
                 warnings.append(
@@ -302,22 +330,20 @@ def format_step_label(ep_idx, total_eps, scene_order_idx, total_scenes_in_ep):
 
 
 def _probe_audio_duration(audio_path):
-    import re
-    res = subprocess.run([FFMPEG_PATH, "-i", audio_path], capture_output=True, text=True, encoding="utf-8", errors="ignore")
-    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.\d+)", res.stderr)
-    if not m:
-        return 2.2
-    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    seconds = media_seconds(audio_path)
+    if not seconds:
+        raise ValueError(f"Không đo được thời lượng: {audio_path}")
+    return seconds
 
 
-def _prepare_punchy_short_audio(src_mp3, dst_mp3, speed=1.18, sfx_path=None):
-    """Trim dead silence, tighten pacing (1.18x), boost vocal clarity, and layer subtle transition SFX."""
+def _prepare_punchy_short_audio(src_mp3, dst_mp3, speed=1.00, sfx_path=None):
+    """Preserve natural syllable endings, keep natural configured pacing, add inter-scene breath room, and layer subtle SFX."""
     voice_af = (
-        f"silenceremove=start_periods=1:start_threshold=-42dB,"
-        f"areverse,silenceremove=start_periods=1:start_threshold=-42dB,areverse,"
+        f"silenceremove=start_periods=1:start_threshold=-55dB,"
+        f"areverse,silenceremove=start_periods=1:start_threshold=-55dB,areverse,"
         f"atempo={speed:.2f},"
-        f"equalizer=f=3000:t=q:w=1.5:g=2.5,"
-        f"apad=pad_dur=0.06"
+        f"equalizer=f=3000:t=q:w=1.5:g=2.0,"
+        f"apad=pad_dur={SHORT_TAIL_SEC}"
     )
     if sfx_path and os.path.isfile(sfx_path):
         cmd = [
@@ -340,7 +366,7 @@ def _prepare_punchy_short_audio(src_mp3, dst_mp3, speed=1.18, sfx_path=None):
         ]
     res = subprocess.run(cmd, capture_output=True)
     if res.returncode != 0 or not os.path.isfile(dst_mp3) or os.path.getsize(dst_mp3) == 0:
-        shutil.copyfile(src_mp3, dst_mp3)
+        raise RuntimeError(f"Không xử lý được giọng đọc {src_mp3}: {str(res.stderr)[-300:]}")
     return dst_mp3
 
 
@@ -473,7 +499,7 @@ def render_short_outro_cta_clip(cfg, overlay_badge, temp_dir, fps):
 
 def build_shorts(proj_name, paths, configs, skip_outro=True, force_outro=False, voice=None, force_tts=False):
     """
-    V3 Shorts Builder:
+    V4 Shorts Builder:
     - Auto-synthesizes missing TTS audio directly from script_short_vi.txt / script_vi.txt
     - Auto-detects 9:16 Full-Bleed vs 16:9 Large Showcase per scene
     - Renders 3.2s Hook Banner on Scene 1 + 3-5 word dynamic pop-in captions
@@ -481,14 +507,10 @@ def build_shorts(proj_name, paths, configs, skip_outro=True, force_outro=False, 
     """
     shorts_out_dir = paths["shorts_out_dir"]
     os.makedirs(shorts_out_dir, exist_ok=True)
-    # Purge any orphan _temp_* folders left by killed renders
-    for entry in os.listdir(shorts_out_dir):
-        if entry.startswith("_temp_"):
-            shutil.rmtree(os.path.join(shorts_out_dir, entry), ignore_errors=True)
     bg_hex = "#FAF7F2"
 
     all_lines = load_script(paths["script_path"])
-    all_media = get_sorted_images(paths["media_dir"])
+    all_media = paths["media"]
 
     # Always sync TTS through the content-hash cache: only missing or edited lines hit the API.
     # Without an explicit --voice, keep the voice already recorded for this audio folder.
@@ -508,7 +530,7 @@ def build_shorts(proj_name, paths, configs, skip_outro=True, force_outro=False, 
         scene_nums = cfg["scenes"]
         overlay_badge = format_overlay_badge(cfg, ep_idx, total_eps)
         has_related = bool(cfg.get("has_related_video", paths.get("has_long_video", False)))
-        print(f"\n=== BUILDING SHORT V3: {short_id} ({overlay_badge}) | scenes={scene_nums} ===")
+        print(f"\n=== BUILDING SHORT V4: {short_id} ({overlay_badge}) | scenes={scene_nums} ===")
 
         temp_dir = os.path.join(shorts_out_dir, f"_temp_{short_id}")
         os.makedirs(temp_dir, exist_ok=True)
@@ -517,23 +539,26 @@ def build_shorts(proj_name, paths, configs, skip_outro=True, force_outro=False, 
             selected_media = []
             sfx_whoosh = os.path.join(RESOURCES_DIR, "sfx_whoosh.wav")
             sfx_pop = os.path.join(RESOURCES_DIR, "sfx_pop.wav")
+            speed = round(cfg.get("voice_speed", SHORT_VOICE_SPEED), 2)
             for order_idx, sc_num in enumerate(scene_nums, 1):
                 audio_p = os.path.join(paths["audio_dir"], f"{sc_num:02d}_voice.mp3")
                 if not os.path.isfile(audio_p):
                     raise FileNotFoundError(f"Missing audio file: {audio_p}")
                 punchy_audio = os.path.join(temp_dir, f"punchy_{order_idx:02d}.mp3")
                 sfx_use = sfx_whoosh if order_idx == 1 else sfx_pop
-                _prepare_punchy_short_audio(audio_p, punchy_audio, speed=1.18, sfx_path=sfx_use)
+                _prepare_punchy_short_audio(audio_p, punchy_audio, speed=speed, sfx_path=sfx_use)
                 selected_audio.append({
                     "index": order_idx,
                     "scene_num": sc_num,
                     "text": all_lines[sc_num - 1],
                     "audio_path": punchy_audio,
+                    "original_audio": audio_p,
+                    "speed": speed,
                 })
                 selected_media.append(all_media[sc_num - 1])
 
             srt_out = os.path.join(temp_dir, f"{short_id}.srt")
-            enriched = generate_subtitles(selected_audio, srt_out)
+            enriched = generate_subtitles(selected_audio, srt_out, short=True)
 
             txt_out = os.path.join(shorts_out_dir, f"{short_id}_script.txt")
             with open(txt_out, "w", encoding="utf-8") as f_txt:
@@ -564,7 +589,7 @@ def build_shorts(proj_name, paths, configs, skip_outro=True, force_outro=False, 
                         overlay_badge,
                         cfg["title_line1"],
                         cfg["title_line2"],
-                        subtitle_text="",  # Dynamic 3-5 word strips handle captions in V3
+                        subtitle_text="",  # Dynamic 3-5 word strips handle captions in V4
                         step_label=format_step_label(ep_idx, total_eps, order_idx, total_sc),
                         accent_hex=cfg["accent_color"],
                         is_portrait=is_portrait,
@@ -585,6 +610,8 @@ def build_shorts(proj_name, paths, configs, skip_outro=True, force_outro=False, 
                         cfg["accent_color"],
                         hook_banner_png if order_idx == 1 else None,
                         SHORT_HOOK_BANNER_SEC,
+                        timed_cues=item["cues"],
+                        scene=paths["settings"].get(item["scene_num"]),
                     )
                     tasks.append((order_idx, item["scene_num"], item["duration"], fut))
 
@@ -614,7 +641,7 @@ def build_shorts(proj_name, paths, configs, skip_outro=True, force_outro=False, 
             shorts_bgm = os.path.join(RESOURCES_DIR, "bgm_shorts.mp3")
             if os.path.isfile(shorts_bgm):
                 bgm_path = shorts_bgm
-                bgm_vol = 0.13
+                bgm_vol = 0.065
             else:
                 bgm_path = get_bgm_path()
                 bgm_vol = DEFAULT_BGM_VOLUME
@@ -642,6 +669,10 @@ def build_shorts(proj_name, paths, configs, skip_outro=True, force_outro=False, 
             else:
                 shutil.copyfile(raw_concat_mp4, output_mp4)
 
+            total_dur = _probe_audio_duration(output_mp4)
+            if warning := duration_warning(total_dur):
+                print(f"[V4] {short_id} · {warning}")
+            shutil.copyfile(srt_out, os.path.join(shorts_out_dir, f"{short_id}.srt"))
             size_mb = os.path.getsize(output_mp4) / (1024 * 1024)
             print(f"[DONE] {os.path.basename(output_mp4)} | {total_dur:.1f}s | {size_mb:.2f} MB")
             generated.append((output_mp4, total_dur, size_mb))
@@ -655,7 +686,7 @@ def generate_metadata_and_thumbnails(proj_name, paths, configs):
     """Render 9:16 thumbnails and export *_dang_bai.txt + TONG_HOP_DANG_SHORTS*.md."""
     shorts_out_dir = paths["shorts_out_dir"]
     os.makedirs(shorts_out_dir, exist_ok=True)
-    all_media = get_sorted_images(paths["media_dir"])
+    all_media = paths["media"]
     summary_md_path = os.path.join(shorts_out_dir, "TONG_HOP_DANG_SHORTS.md")
     thumb_fn = ms.render_short_thumbnail
 
@@ -673,7 +704,8 @@ def generate_metadata_and_thumbnails(proj_name, paths, configs):
             short_id = cfg["id"]
             hero_media = all_media[cfg["thumb_scene"] - 1]
             thumb_jpg = os.path.join(shorts_out_dir, f"{short_id}_thumb.jpg")
-            thumb_fn(cfg, hero_media, thumb_jpg, temp_dir)
+            start = paths["settings"].get(cfg["thumb_scene"], {}).get("start", 0)
+            thumb_fn(dict(cfg, thumb_start=start), hero_media, thumb_jpg, temp_dir)
             print(f"[THUMB OK] {os.path.basename(thumb_jpg)}")
 
             meta_txt = os.path.join(shorts_out_dir, f"{short_id}_dang_bai.txt")
@@ -694,7 +726,7 @@ def generate_metadata_and_thumbnails(proj_name, paths, configs):
                 f.write(f"   - Prompt AI (9:16): {cfg['thumb_prompt']}\n")
                 f.write(
                     "\n5. KHI ĐĂNG (YouTube Studio):\n"
-                    "   [ ] Bật nhãn 'Nội dung bị thay đổi hoặc tổng hợp' (hình ảnh/giọng đọc do AI tạo)\n"
+                    "   [ ] Kiểm tra nguồn, giấy phép và khai báo AI theo nội dung thực tế\n"
                 )
 
             md_lines.extend([
@@ -742,28 +774,40 @@ def main():
     parser.add_argument("--media-dir", default=None, help="Optional override for media directory")
     parser.add_argument("--audio-dir", default=None, help="Optional override for audio directory")
     parser.add_argument("--meta-only", action="store_true", help="Only render thumbnails and metadata")
-    parser.add_argument("--no-outro", action="store_true", default=True, help="Seamless loop without separate outro card (Default in V3)")
+    parser.add_argument("--no-outro", action="store_true", default=True, help="Seamless loop without separate outro card (Default in V4)")
     parser.add_argument("--with-outro", action="store_true", help="Append ~1.8s separate outro CTA card (disables seamless loop)")
     parser.add_argument("--voice", default=None, help="Optional TTS voice when auto-synthesizing missing Short audio")
     parser.add_argument("--force-tts", action="store_true", help="Force re-synthesizing TTS audio")
+    parser.add_argument("--review", action="store_true", help="Xuất review_short.html và dừng trước TTS")
+    parser.add_argument("--strict", action="store_true", help="Dừng khi có cảnh báo trước khi dựng")
     parser.add_argument("--dry-run", action="store_true", help="Validate paths and config without rendering")
     args = parser.parse_args()
 
     paths = resolve_project_paths(args.project, args.media_dir, args.audio_dir)
     all_lines = load_script(paths["script_path"])
-    all_media = get_sorted_images(paths["media_dir"])
-    if len(all_lines) != len(all_media):
-        raise ValueError(f"Script lines ({len(all_lines)}) != media count ({len(all_media)})")
+    with TemporaryDirectory(prefix="vc_short_") as workdir:
+        source = "short" if paths["is_short_first"] else "long"
+        paths["media"], paths["settings"] = plan_media(
+            paths["proj_dir"], source, paths["media_dir"], len(all_lines), workdir)
+        run_build(args, paths, all_lines, source)
 
+
+def run_build(args, paths, all_lines, source):
+    all_media = paths["media"]
     configs = load_and_validate_configs(paths["config_path"], len(all_lines), proj_name=args.project)
     mode_tag = "SHORTS-FIRST 9:16" if paths.get("is_short_first") else "16:9 -> 9:16 SHOWCASE"
     print(f"[VALIDATED] {args.project} ({mode_tag}): {len(all_lines)} scenes, {len(configs)} short(s)")
 
-    retention_warnings = audit_shorts_retention_risks(configs, all_lines, all_media)
-    for w in retention_warnings:
-        print(f"  ! {w}")
+    retention_warnings = audit_shorts_retention_risks(configs, all_lines, all_media, paths["shorts_out_dir"])
+    for cfg in configs:
+        if any("[" in cfg[k] and "]" in cfg[k] for k in ("title_line2", "thumb_big_text", "yt_description")):
+            retention_warnings.append(f"DRAFT · {cfg['id']} còn trường mẫu trong shorts_config_vi.json.")
+    report = os.path.join(paths["proj_dir"], "review_short.html") if args.review else None
+    review(paths["proj_dir"], "short", all_lines, all_media, paths["settings"],
+           report=report, strict=args.strict, source_mode=source, extra=retention_warnings,
+           visual=not (args.dry_run or args.meta_only), outro=args.with_outro)
 
-    if args.dry_run:
+    if args.dry_run or args.review:
         for cfg in configs:
             sc0 = cfg["scenes"][0]
             m0 = os.path.basename(all_media[sc0 - 1])
